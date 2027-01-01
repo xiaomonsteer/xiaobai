@@ -23,8 +23,8 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH ||
     process.env.HOME +
       "/.cache/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell",
-  proxy: (process.env.https_proxy && !/127\.0\.0\.1|localhost/.test(url))
-    ? { server: process.env.https_proxy, bypass: "127.0.0.1,localhost" }
+  proxy: process.env.CHROME_PROXY
+    ? { server: process.env.CHROME_PROXY, bypass: "127.0.0.1,localhost" }
     : undefined,
 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, hasTouch: true });
