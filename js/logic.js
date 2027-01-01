@@ -1,58 +1,18 @@
-// Pure game logic for Xiaobai Level 1. Runs in the browser and in Node
-// (tests + bot playtest). No DOM, no canvas, no audio here.
-//
-// Scene (logical pixels, 1280x720):
-//   x < 245          home porch, safe under the awning (start)
-//   280 .. 560       danger zone A, bottles from the balconies above
-//   575 .. 705       big tree canopy, safe midway stop
-//   720 .. 1010      danger zone B
-//   x > 1025         cafe awning, safe (goal at 1065)
-// Bottles fall on a repeating rhythm with a readable quiet gap, so the
-// player watches, waits, and dashes. Small per-cycle jitter keeps the
-// rhythm learnable without being pixel-memorisable.
+// Pure game logic. Runs in the browser and in Node (tests + bot playtest).
+// No DOM, no canvas, no audio, no Phaser here. Level geometry/rhythm come
+// from levels.js data; Game takes a level so future levels reuse this engine.
+import { LEVEL1 } from "./levels.js";
 
-export const WORLD = { w: 1280, h: 720, groundY: 612 };
-export const START_X = 165;
-export const GOAL_X = 1065;
-export const MIN_X = 118;
-export const MAX_X = 1135;
-export const SAFE_ZONES = [
-  { x0: 0, x1: 245, name: "porch" },
-  { x0: 575, x1: 705, name: "tree" },
-  { x0: 1025, x1: 1280, name: "cafe" },
-];
-
-export const PLAYER = {
-  height: 212, // head top = groundY - height
-  maxSpeed: 362,
-  accel: 1650,
-  decel: 2100,
-  hitHalfWidth: 34,
-};
-
-export const BOTTLE = {
-  spawnY: 188, // balcony rail height
-  gravity: 1280,
-  // A bottle reaches head height ~0.57s after it appears and the ground
-  // at ~0.81s: the growing shadow is a fair warning, never a surprise.
-};
-
-// One rhythm cycle. Times in seconds, x under a balcony.
-export const PATTERN_PERIOD = 6.2;
-export const PATTERN = [
-  { t: 0.2, x: 430, kind: "green" },
-  { t: 0.7, x: 850, kind: "amber" },
-  { t: 1.2, x: 348, kind: "amber" },
-  { t: 1.7, x: 952, kind: "green" },
-  { t: 2.2, x: 520, kind: "amber" },
-  { t: 2.7, x: 762, kind: "green" },
-  { t: 3.2, x: 402, kind: "green" },
-  { t: 3.7, x: 902, kind: "amber" },
-  { t: 4.2, x: 482, kind: "amber" },
-  // 4.2 .. 6.4 quiet: the dash window. An immediate blind dash meets
-  // the first bottle head-on; waiting for the quiet (or stopping under
-  // the tree) is the way through.
-];
+export const WORLD = LEVEL1.world;
+export const START_X = LEVEL1.startX;
+export const GOAL_X = LEVEL1.goalX;
+export const MIN_X = LEVEL1.minX;
+export const MAX_X = LEVEL1.maxX;
+export const SAFE_ZONES = LEVEL1.safeZones;
+export const PLAYER = LEVEL1.player;
+export const BOTTLE = { spawnY: LEVEL1.hazard.spawnY, gravity: LEVEL1.hazard.gravity };
+export const PATTERN_PERIOD = LEVEL1.hazard.period;
+export const PATTERN = LEVEL1.hazard.pattern;
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -64,8 +24,8 @@ export function mulberry32(seed) {
   };
 }
 
-export function inSafeZone(x) {
-  return SAFE_ZONES.some((z) => x >= z.x0 && x <= z.x1);
+export function inSafeZone(x, zones = SAFE_ZONES) {
+  return zones.some((z) => x >= z.x0 && x <= z.x1);
 }
 
 // Fall time from spawn to a given y, for tests and tuning.
@@ -74,7 +34,8 @@ export function fallTimeTo(y) {
 }
 
 export class Game {
-  constructor({ seed = 1, jitter = true } = {}) {
+  constructor({ seed = 1, jitter = true, level = LEVEL1 } = {}) {
+    this.level = level;
     this.seed = seed;
     this.jitter = jitter;
     this.attempt = 0;
@@ -86,7 +47,7 @@ export class Game {
     this.time = 0;
     this.phaseTime = 0;
     this.player = {
-      x: START_X, vx: 0, dir: 1, runPhase: 0, moving: false,
+      x: this.level.startX, vx: 0, dir: 1, runPhase: 0, moving: false,
     };
     this.bottles = [];
     this.events = [];
@@ -99,8 +60,8 @@ export class Game {
   }
 
   makeJitter() {
-    if (!this.jitter) return PATTERN.map(() => ({ dt: 0, dx: 0 }));
-    return PATTERN.map(() => ({
+    if (!this.jitter) return this.level.hazard.pattern.map(() => ({ dt: 0, dx: 0 }));
+    return this.level.hazard.pattern.map(() => ({
       dt: (this.rng() - 0.5) * 0.14,
       dx: (this.rng() - 0.5) * 52,
     }));
@@ -127,7 +88,7 @@ export class Game {
     this.stepPlayer(input, dt);
     this.stepSpawner();
     this.stepBottles(dt, true);
-    if (this.phase === "playing" && this.player.x >= GOAL_X) {
+    if (this.phase === "playing" && this.player.x >= this.level.goalX) {
       this.phase = "win";
       this.phaseTime = 0;
       this.player.vx = 0;
@@ -139,34 +100,34 @@ export class Game {
     const p = this.player;
     const want = (input.right ? 1 : 0) - (input.left ? 1 : 0);
     if (want !== 0) {
-      p.vx += want * PLAYER.accel * dt;
-      p.vx = Math.max(-PLAYER.maxSpeed, Math.min(PLAYER.maxSpeed, p.vx));
+      p.vx += want * this.level.player.accel * dt;
+      p.vx = Math.max(-this.level.player.maxSpeed, Math.min(this.level.player.maxSpeed, p.vx));
       p.dir = want;
     } else if (p.vx !== 0) {
       const s = Math.sign(p.vx);
-      p.vx -= s * PLAYER.decel * dt;
+      p.vx -= s * this.level.player.decel * dt;
       if (Math.sign(p.vx) !== s) p.vx = 0;
     }
     p.x += p.vx * dt;
-    if (p.x < MIN_X) { p.x = MIN_X; p.vx = Math.max(0, p.vx); }
-    if (p.x > MAX_X) { p.x = MAX_X; p.vx = Math.min(0, p.vx); }
+    if (p.x < this.level.minX) { p.x = this.level.minX; p.vx = Math.max(0, p.vx); }
+    if (p.x > this.level.maxX) { p.x = this.level.maxX; p.vx = Math.min(0, p.vx); }
     p.moving = Math.abs(p.vx) > 24;
     if (p.moving) {
       // Stride frequency follows speed so feet do not slide.
-      p.runPhase += dt * (4.2 + Math.abs(p.vx) / PLAYER.maxSpeed * 5.4);
+      p.runPhase += dt * (4.2 + Math.abs(p.vx) / this.level.player.maxSpeed * 5.4);
     }
   }
 
   stepSpawner() {
     for (;;) {
-      const item = PATTERN[this.spawnIdx];
+      const item = this.level.hazard.pattern[this.spawnIdx];
       const j = this.cycleJitter[this.spawnIdx];
-      const at = this.cycle * PATTERN_PERIOD + item.t + j.dt;
+      const at = this.cycle * this.level.hazard.period + item.t + j.dt;
       if (this.time < at) return;
       const x = item.x + j.dx;
       const bottle = {
         id: ++this.bottleSeq,
-        x, y: BOTTLE.spawnY, vy: 0,
+        x, y: this.level.hazard.spawnY, vy: 0,
         rot: (this.rng() - 0.5) * 1.2,
         vr: (this.rng() - 0.5) * 9,
         kind: item.kind,
@@ -175,7 +136,7 @@ export class Game {
       this.bottles.push(bottle);
       this.events.push({ type: "spawn", bottle });
       this.spawnIdx += 1;
-      if (this.spawnIdx >= PATTERN.length) {
+      if (this.spawnIdx >= this.level.hazard.pattern.length) {
         this.spawnIdx = 0;
         this.cycle += 1;
         this.cycleJitter = this.makeJitter();
@@ -184,15 +145,15 @@ export class Game {
   }
 
   stepBottles(dt, canHit) {
-    const headTop = WORLD.groundY - PLAYER.height;
+    const headTop = this.level.world.groundY - this.level.player.height;
     const p = this.player;
     for (const b of this.bottles) {
-      b.vy += BOTTLE.gravity * dt;
+      b.vy += this.level.hazard.gravity * dt;
       b.y += b.vy * dt;
       b.rot += b.vr * dt;
       if (canHit && this.phase === "playing") {
         const dx = Math.abs(b.x - p.x);
-        if (dx < PLAYER.hitHalfWidth && b.y >= headTop - 6 && b.y <= WORLD.groundY - 26) {
+        if (dx < this.level.player.hitHalfWidth && b.y >= headTop - 6 && b.y <= this.level.world.groundY - 26) {
           this.phase = "hit";
           this.phaseTime = 0;
           this.events.push({ type: "hit", bottle: b, x: p.x });
@@ -201,13 +162,13 @@ export class Game {
           b.dead = true;
           continue;
         }
-        if (!b.nearMissed && dx < 86 && b.y >= headTop - 30 && b.y <= WORLD.groundY - 26) {
+        if (!b.nearMissed && dx < 86 && b.y >= headTop - 30 && b.y <= this.level.world.groundY - 26) {
           b.nearMissed = true;
           this.nearMisses += 1;
           this.events.push({ type: "nearmiss", bottle: b });
         }
       }
-      if (b.y >= WORLD.groundY - 4) {
+      if (b.y >= this.level.world.groundY - 4) {
         b.dead = true;
         this.events.push({ type: "shatter", bottle: b, x: b.x });
       }

@@ -25,10 +25,12 @@ jobs:
       - uses: actions/configure-pages@v5
       - name: Stage site files
         run: |
-          mkdir -p _site/css _site/js
+          mkdir -p _site/css _site/js/art _site/vendor
           cp index.html favicon.svg _site/
           cp css/style.css _site/css/
-          cp js/logic.js js/art.js js/game.js _site/js/
+          cp js/*.js _site/js/
+          cp js/art/*.js _site/js/art/
+          cp vendor/phaser.min.js vendor/PHASER-LICENSE.md _site/vendor/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

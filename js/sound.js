@@ -1,0 +1,91 @@
+// Synthesized sound module (WebAudio, no assets). Reusable across levels.
+export class SoundBank {
+  constructor() {
+    this.muted = localStorage.getItem("xiaobai.muted") === "1";
+    this.audio = null;
+  }
+  toggle() {
+    this.muted = !this.muted;
+    localStorage.setItem("xiaobai.muted", this.muted ? "1" : "0");
+    if (!this.muted) this.ensure();
+    return this.muted;
+  }
+  ensure() {
+    if (!this.audio) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      const ctx = new AC();
+      const master = ctx.createGain();
+      master.gain.value = 0.5;
+      master.connect(ctx.destination);
+      this.audio = { ctx, master, whistles: new Map() };
+    }
+    if (this.audio.ctx.state === "suspended") this.audio.ctx.resume();
+    return this.audio;
+  }
+  tone(f0, f1, dur, type = "sine", vol = 0.2, when = 0) {
+    if (this.muted || !this.ensure()) return;
+    const c = this.audio.ctx, t0 = c.currentTime + when;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t0);
+    o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t0 + dur);
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g).connect(this.audio.master);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  }
+  noise(dur, freq, vol, type = "highpass", when = 0) {
+    if (this.muted || !this.ensure()) return;
+    const c = this.audio.ctx, t0 = c.currentTime + when;
+    const len = Math.max(1, Math.floor(c.sampleRate * dur));
+    const buf = c.createBuffer(1, len, c.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = c.createBufferSource(); src.buffer = buf;
+    const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+    const g = c.createGain();
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    src.connect(f).connect(g).connect(this.audio.master);
+    src.start(t0);
+  }
+  whistle(id) {
+    if (this.muted || !this.ensure()) return;
+    const c = this.audio.ctx;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(820, c.currentTime);
+    o.frequency.exponentialRampToValueAtTime(2100, c.currentTime + 0.78);
+    g.gain.setValueAtTime(0.0001, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.045, c.currentTime + 0.25);
+    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.82);
+    o.connect(g).connect(this.audio.master);
+    o.start(); o.stop(c.currentTime + 0.85);
+    this.audio.whistles.set(id, o);
+  }
+  stopWhistle(id) {
+    const o = this.audio && this.audio.whistles.get(id);
+    if (o) { try { o.stop(); } catch { /* stopped */ } this.audio.whistles.delete(id); }
+  }
+  shatter(near) {
+    this.noise(0.16, 3200, near ? 0.3 : 0.16);
+    this.tone(3400, 2900, 0.09, "triangle", 0.1);
+    this.tone(4700, 3900, 0.07, "triangle", 0.07, 0.02);
+    this.tone(2600, 2100, 0.11, "triangle", 0.06, 0.045);
+  }
+  bonk() {
+    this.tone(240, 62, 0.28, "sine", 0.5);
+    this.noise(0.1, 900, 0.22, "lowpass");
+    this.tone(880, 1320, 0.16, "triangle", 0.12, 0.05);
+    this.tone(1174, 1568, 0.2, "triangle", 0.1, 0.16);
+  }
+  whoosh() { this.noise(0.18, 700, 0.13, "bandpass"); }
+  step() { this.noise(0.05, 500, 0.05, "lowpass"); }
+  skid() { this.noise(0.22, 1400, 0.08, "bandpass"); }
+  win() {
+    [523, 659, 784, 1046].forEach((f, i) => this.tone(f, f, 0.22, "triangle", 0.2, i * 0.11));
+    this.tone(1318, 1318, 0.4, "triangle", 0.16, 0.46);
+  }
+  pop() { this.tone(520, 880, 0.09, "triangle", 0.14); }
+}

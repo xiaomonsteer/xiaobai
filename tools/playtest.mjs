@@ -40,11 +40,11 @@ function reactive(g) {
   const p = g.player;
   let threat = null;
   for (const b of g.bottles) {
-    if (b.y > 280 && b.y < 580 && Math.abs(b.x - p.x) < 78) threat = b;
+    if (b.y > 235 && b.y < 580 && Math.abs(b.x - p.x) < 78) threat = b;
   }
   if (threat) return threat.x >= p.x ? { left: true } : { right: true };
   const ahead = g.bottles.some(
-    (b) => b.x - p.x > 34 && b.x - p.x < 105 && b.y > 430);
+    (b) => b.x - p.x > 34 && b.x - p.x < 105 && b.y > 395);
   if (ahead) return {};
   return { right: true };
 }
