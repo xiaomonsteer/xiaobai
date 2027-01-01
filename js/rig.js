@@ -79,11 +79,11 @@ function drawMass(g, pts, fill, opts = {}) {
   g.fillStyle(fill, 1);
   g.fillPoints(outline, true);
   if (opts.shadow) {
-    g.fillStyle(opts.shadow, opts.shadowAlpha ?? 0.5);
+    g.fillStyle(opts.shadowColor ?? 0xe09a6e, opts.shadowAlpha ?? 0.5);
     g.fillPoints(catmull(opts.shadow, true, 4), true);
   }
   if (opts.hi) {
-    g.fillStyle(opts.hi, opts.hiAlpha ?? 0.7);
+    g.fillStyle(opts.hiColor ?? 0xfff0dc, opts.hiAlpha ?? 0.7);
     g.fillPoints(catmull(opts.hi, true, 4), true);
   }
   if (opts.ink !== false) {
@@ -149,14 +149,14 @@ const along = (a, b, t, side = 0) => {
 // calf belly high on the back edge, narrow ankle.
 function legStations(hip, knee, ankle, k = 1) {
   return [
-    { p: hip, rf: 29 * k, rb: 29 * k },
-    { p: along(hip, knee, 0.3, 3), rf: 30 * k, rb: 25 * k },
-    { p: along(hip, knee, 0.62), rf: 23 * k, rb: 19 * k },
-    { p: along(hip, knee, 0.88, 2), rf: 18 * k, rb: 14 * k },
-    { p: knee, rf: 16 * k, rb: 13 * k },
-    { p: along(knee, ankle, 0.3, -5), rf: 12 * k, rb: 21 * k },
-    { p: along(knee, ankle, 0.62), rf: 9.5 * k, rb: 12 * k },
-    { p: ankle, rf: 7.5 * k, rb: 8 * k },
+    { p: hip, rf: 29 * k, rb: 28 * k },
+    { p: along(hip, knee, 0.28, 4), rf: 29.5 * k, rb: 24 * k },
+    { p: along(hip, knee, 0.6), rf: 21 * k, rb: 17.5 * k },
+    { p: along(hip, knee, 0.88, 2), rf: 14 * k, rb: 11.5 * k },
+    { p: knee, rf: 12.5 * k, rb: 10 * k },
+    { p: along(knee, ankle, 0.28, -6), rf: 9.5 * k, rb: 20 * k },
+    { p: along(knee, ankle, 0.66), rf: 7 * k, rb: 9 * k },
+    { p: ankle, rf: 5 * k, rb: 5.6 * k },
   ];
 }
 function armStations(sh, el, wr, k = 1) {
@@ -180,35 +180,54 @@ export function drawHand(g, wrist, angle, pal, k = 1, fist = 0) {
     x: wrist.x + (d.x * alongD + n.x * side) * k,
     y: wrist.y + (d.y * alongD + n.y * side) * k,
   });
-  const curl = fist; // 0 open relaxed, 1 fist
-  const fingerLen = lerp(30, 13, curl);
-  const bend = lerp(4, 13, curl); // knuckle bend drops tips toward palm
-  // far finger group (ring+pinky): shorter, knuckle slope, tapered
+  const curl = Math.max(0, Math.min(1, fist));
+  const DEG = Math.PI / 180;
+  // one tapered digit from a local base, fanned by phi (rad, + = thumb side)
+  const digit = (bx, by, phi, len, w, shade) => {
+    const cx = Math.cos(phi), cy = Math.sin(phi), px = -cy, py = cx;
+    const Q = (u, v) => P(bx + cx * u + px * v, by + cy * u + py * v);
+    const h = w * 0.5;
+    drawMass(g, [
+      Q(0, -h), Q(len * 0.55, -h * 0.95), Q(len * 0.88, -h * 0.7), Q(len, 0),
+      Q(len * 0.88, h * 0.7), Q(len * 0.55, h * 0.95), Q(0, h),
+    ], pal.base, { inkW: 3.4 * k, cx: wrist.x,
+      shadow: shade ? [Q(2, h), Q(len * 0.8, h * 0.7), Q(len * 0.5, 0)] : undefined,
+      shadowAlpha: 0.35 });
+    if (curl > 0.35) {
+      inkChain(g, [Q(len * 0.45, -h * 0.7), Q(len * 0.45, h * 0.7)], 1.8 * k, 1.8 * k, 0.4);
+    }
+  };
+  // pinky -> index: [base side, open fan deg, open length, width]
+  const F = [
+    [-10, -26, 23, 6.2],
+    [-3.5, -10, 30, 6.8],
+    [3, 4, 33, 7],
+    [9.5, 18, 29, 6.8],
+  ];
+  const spread = 1 - 0.85 * curl;
+  const lenK = 1 - 0.68 * curl;
+  for (let i = 0; i < 4; i++) {
+    const f = F[i];
+    digit(17, f[0], (f[1] * spread + curl * 16) * DEG, f[2] * lenK,
+          f[3] + curl * 1.2, i === 3);
+  }
+  // compact palm covers the finger roots
   drawMass(g, [
-    P(6, -4), P(17, -9), P(17 + fingerLen * 0.62, -10),
-    P(19 + fingerLen * 0.92, -6 + bend * 0.4), P(18 + fingerLen * 0.78, 0 + bend * 0.55),
-    P(20, 4), P(8, 5),
-  ], pal.base, { inkW: 4 * k, cx: wrist.x });
-  // near finger group (index+middle): longer, two-segment bend
-  drawMass(g, [
-    P(8, 3), P(19, 2), P(19 + fingerLen * 0.66, 4),
-    P(21 + fingerLen, 8 + bend * 0.45), P(19 + fingerLen * 0.82, 13 + bend * 0.6),
-    P(11, 12),
-  ], pal.base, { inkW: 4 * k, cx: wrist.x,
-    shadow: [P(10, 11), P(17 + fingerLen * 0.7, 12), P(12, 7)], shadowAlpha: 0.4 });
-  // wedge palm, longer than wide
-  drawMass(g, [
-    P(-8, -10), P(6, -13), P(22, -9), P(24, 4), P(15, 14), P(-2, 13), P(-10, 2),
-  ], pal.base, { inkW: 4.4 * k, cx: wrist.x,
-    shadow: [P(-6, -8), P(6, -11), P(9, -2), P(-1, 2)], shadowAlpha: 0.22 });
-  // thumb from palm base at ~40 degrees, web notch
-  drawMass(g, [
-    P(0, 8), P(11, 14), P(21 - curl * 7, 21), P(24 - curl * 8, 26),
-    P(15, 26), P(4, 17),
-  ], pal.base, { inkW: 4 * k, cx: wrist.x });
-  // knuckle creases
-  inkChain(g, [P(16 + fingerLen * 0.55, -7), P(17 + fingerLen * 0.55, 1)], 2, 2, 0.45);
-  inkChain(g, [P(17 + fingerLen * 0.5, 6), P(18 + fingerLen * 0.5, 12)], 2, 2, 0.45);
+    P(-8, -9), P(8, -13), P(21, -13), P(25, -4), P(25, 6), P(21, 13),
+    P(8, 13), P(-5, 11), P(-10, 1),
+  ], pal.base, { inkW: 4.2 * k, cx: wrist.x,
+    shadow: [P(-6, -7), P(6, -11), P(9, -2), P(-1, 2)], shadowAlpha: 0.22 });
+  // thumb: splayed wide when open, wraps across the knuckles when fisted
+  const tb = { u: 3, v: 9 };
+  const tipU = lerp(3 + Math.cos(48 * DEG) * 27, 25, curl);
+  const tipV = lerp(9 + Math.sin(48 * DEG) * 27, 5, curl);
+  const tLen = Math.hypot(tipU - tb.u, tipV - tb.v);
+  digit(tb.u, tb.v, Math.atan2(tipV - tb.v, tipU - tb.u), tLen, 8.2, false);
+  // knuckle row reads as the fist forms
+  if (curl > 0.5) {
+    const a = (curl - 0.5) * 1.1;
+    inkChain(g, [P(23, -11), P(25, -5), P(25, 2), P(23, 9)], 2 * k, 2 * k, a);
+  }
 }
 
 // Foot: rounded heel, concave arch, ball bulge, blunt descending toe row.
@@ -221,35 +240,41 @@ export function drawFoot(g, ankle, angle, pal, k = 1) {
     x: ankle.x + (d.x * alongD + n.x * down) * k,
     y: ankle.y + (d.y * alongD + n.y * down) * k,
   });
-  // ankle at origin; sole ~30 below ankle when flat
+  // slim heel, high arch, long forefoot
   const pts = [
-    P(-16, -14), P(-24, 2), P(-23, 18), P(-14, 28), // heel back -> heel pad
-    P(2, 24), P(20, 22),                            // concave arch
-    P(34, 27), P(46, 28),                           // ball
-    P(58, 24), P(64, 16), P(62, 7),                 // short descending toe cluster
-    P(48, 3), P(32, 0), P(14, -6), P(2, -13),       // instep slope to ankle front
+    P(-12, -13), P(-19, 1), P(-20, 14), P(-13, 24), // heel
+    P(2, 17), P(20, 14),                            // arch
+    P(38, 21), P(54, 24),                           // ball
+    P(66, 24), P(75, 20), P(78, 13), P(74, 7),      // big toe tip
+    P(60, 4), P(42, 0), P(22, -5), P(5, -12),       // long instep
   ];
-  drawMass(g, pts, pal.base, { inkW: 4.6 * k, cx: ankle.x + 20,
-    shadow: [P(-20, 6), P(-14, 27), P(6, 23), P(0, 8), P(-10, -2)], shadowAlpha: 0.25 });
-  // toe separations + nails (short, descending)
-  for (const [a, b] of [[44, 12], [53, 10], [59, 9]]) {
-    inkChain(g, [P(a, b), P(a + 3, b + 11)], 2.2 * k, 2.2 * k, 0.5);
+  drawMass(g, pts, pal.base, { inkW: 4.2 * k, cx: ankle.x + 20,
+    shadow: [P(-17, 6), P(-12, 24), P(6, 20), P(0, 8), P(-8, -2)], shadowAlpha: 0.25 });
+  // toe row: small toes stepping back from the big toe
+  const toes = [[57, 8, 7.5], [64, 9.5, 8], [70.5, 11.5, 9]];
+  for (const [a, b, r] of toes) {
+    const c = P(a, b);
+    g.fillStyle(pal.base, 1);
+    g.fillEllipse(c.x, c.y, r * k, r * 0.9 * k);
+    inkChain(g, [P(a - r * 0.55, b - 4), P(a - r * 0.3, b + 11)], 2.4 * k, 1.8 * k, 0.65);
   }
+  inkChain(g, [P(71, 7), P(74, 20)], 2.4 * k, 1.8 * k, 0.6);
   g.fillStyle(0xfff4e8, 0.9);
-  g.fillEllipse(P(51, 9).x, P(51, 9).y, 8.5 * k, 5.2 * k);
-  g.fillEllipse(P(59, 9).x, P(59, 9).y, 7 * k, 4.6 * k);
+  g.fillEllipse(P(75, 12).x, P(75, 12).y, 6 * k, 4.4 * k);
   // ankle bone hint
-  inkChain(g, [P(-6, -4), P(-2, 3), P(3, 6)], 2.4 * k, 2 * k, 0.45);
+  inkChain(g, [P(-5, -4), P(-1, 2), P(3, 5)], 2.2 * k, 1.8 * k, 0.45);
 }
 
 // ---- Head: cranium + jaw wedge, 3/4 face, bangs locks, side lock, bow ----
 // Local coords: center origin, head 84 wide x 100 tall, facing +x.
 function headOutline() {
+  // 3/4 profile facing +x: forehead -> nose tip on contour -> lips -> pointed chin
   return [
-    { x: -6, y: -50 }, { x: 22, y: -46 }, { x: 38, y: -28 }, { x: 41, y: -4 },
-    { x: 38, y: 16 }, { x: 28, y: 36 }, { x: 12, y: 47 }, { x: -4, y: 50 },
-    { x: -20, y: 42 }, { x: -33, y: 26 }, { x: -40, y: 2 }, { x: -41, y: -24 },
-    { x: -30, y: -43 },
+    { x: -6, y: -54 }, { x: 16, y: -52 }, { x: 32, y: -40 }, { x: 40, y: -22 },
+    { x: 40, y: -4 }, { x: 47, y: 10 }, { x: 40, y: 17 }, { x: 39, y: 26 },
+    { x: 35, y: 36 }, { x: 27, y: 50 }, { x: 16, y: 54 }, { x: 2, y: 44 },
+    { x: -14, y: 32 }, { x: -26, y: 18 }, { x: -36, y: 0 }, { x: -40, y: -24 },
+    { x: -28, y: -44 },
   ];
 }
 
@@ -261,156 +286,156 @@ export function drawHead(g, center, angle, expr, k = 1, hairPal = HAIR) {
   });
   const TP = (pts) => pts.map((p) => T(p.x, p.y));
 
-  // ear (back side)
-  drawMass(g, TP([
-    { x: -34, y: -2 }, { x: -44, y: 2 }, { x: -43, y: 16 }, { x: -34, y: 20 },
-  ]), SKIN.base, { inkW: 3.6 * k, cx: center.x - 30 * k });
-  inkChain(g, TP([{ x: -38, y: 5 }, { x: -35, y: 11 }, { x: -38, y: 15 }]), 2.2 * k, 2 * k, 0.5);
-
   // face mass
-  const face = TP(headOutline());
-  drawMass(g, face, SKIN.base, { inkW: 4.6 * k, cx: center.x,
-    shadow: TP([{ x: -40, y: -20 }, { x: -38, y: 10 }, { x: -24, y: 38 },
-                { x: -14, y: 30 }, { x: -22, y: 2 }, { x: -24, y: -26 }]),
+  drawMass(g, TP(headOutline()), SKIN.base, { inkW: 4.4 * k, cx: center.x,
+    shadow: TP([{ x: -38, y: -10 }, { x: -30, y: 16 }, { x: -12, y: 34 },
+                { x: -6, y: 26 }, { x: -18, y: 4 }, { x: -22, y: -20 }]),
     shadowAlpha: 0.42,
-    hi: TP([{ x: 14, y: -34 }, { x: 34, y: -18 }, { x: 35, y: 8 },
-            { x: 24, y: 2 }, { x: 22, y: -22 }]), hiAlpha: 0.55 });
+    hi: TP([{ x: 14, y: 12 }, { x: 26, y: 10 }, { x: 30, y: 22 },
+            { x: 18, y: 30 }, { x: 10, y: 22 }]), hiAlpha: 0.4 });
 
-  // blush cheeks
-  g.fillStyle(0xf6a58e, 0.38);
-  const bl1 = T(26, 24), bl2 = T(-20, 26);
-  g.fillEllipse(bl1.x, bl1.y, 17 * k, 8 * k);
-  g.fillEllipse(bl2.x, bl2.y, 13 * k, 7 * k);
+  // blush: big under near eye, small sliver by far eye
+  g.fillStyle(0xf6a58e, 0.4);
+  const bl1 = T(6, 24), bl2 = T(32, 21);
+  g.fillEllipse(bl1.x, bl1.y, 20 * k, 9 * k);
+  g.fillEllipse(bl2.x, bl2.y, 9 * k, 6 * k);
 
-  const eye = (cx, cy, s, lookX, lookY, wide = 1) => {
-    // almond white
+  // eye: s = size, sx = horizontal squash (far eye foreshortened)
+  const eye = (cx, cy, s, sx, lookX, lookY, wide, flick) => {
+    const X = (v) => cx + v * s * sx;
     drawMass(g, TP([
-      { x: cx - 13 * s, y: cy }, { x: cx - 6 * s, y: cy - 10 * s * wide },
-      { x: cx + 7 * s, y: cy - 10 * s * wide }, { x: cx + 14 * s, y: cy - 1 * s },
-      { x: cx + 6 * s, y: cy + 8 * s }, { x: cx - 7 * s, y: cy + 8 * s },
+      { x: X(-13), y: cy + 1 * s }, { x: X(-7), y: cy - 12 * s * wide },
+      { x: X(6), y: cy - 13 * s * wide }, { x: X(14), y: cy - 3 * s },
+      { x: X(8), y: cy + 9 * s }, { x: X(-6), y: cy + 10 * s },
     ]), 0xfffdf8, { ink: false });
-    const iris = T(cx + lookX, cy + lookY);
-    g.fillStyle(0x5a3421, 1); g.fillCircle(iris.x, iris.y, 7.4 * s * k);
-    g.fillStyle(0x241118, 1); g.fillCircle(iris.x, iris.y, 3.9 * s * k);
-    const hl = T(cx + lookX - 2.6 * s, cy + lookY - 3 * s);
-    g.fillStyle(0xffffff, 1); g.fillCircle(hl.x, hl.y, 2.1 * s * k);
-    const hl2 = T(cx + lookX + 3 * s, cy + lookY + 2.6 * s);
-    g.fillStyle(0xffe9c9, 1); g.fillCircle(hl2.x, hl2.y, 1.3 * s * k);
-    // thick tapered upper lash with outer flick
+    const iris = T(cx + lookX * sx, cy + lookY);
+    g.fillStyle(0x5a3421, 1);
+    g.fillEllipse(iris.x, iris.y, 17 * s * sx * k, 19 * s * k);
+    g.fillStyle(0x241118, 1);
+    g.fillEllipse(iris.x, iris.y, 8.5 * s * sx * k, 10.5 * s * k);
+    const hl = T(cx + (lookX - 3 * s) * sx, cy + lookY - 4 * s);
+    g.fillStyle(0xffffff, 1); g.fillCircle(hl.x, hl.y, 2.6 * s * k);
+    const hl2 = T(cx + (lookX + 3 * s) * sx, cy + lookY + 4 * s);
+    g.fillStyle(0xffe9c9, 1); g.fillCircle(hl2.x, hl2.y, 1.4 * s * k);
+    // upper lash, thickening toward the outer (back) corner
+    const lash = [
+      { x: X(15), y: cy - 2 * s }, { x: X(6), y: cy - 13.5 * s * wide },
+      { x: X(-7), y: cy - 12.5 * s * wide }, { x: X(-14), y: cy },
+    ];
+    if (flick) lash.push({ x: X(-19), y: cy - 5 * s });
+    inkChain(g, TP(lash), 2.8 * k, 5.4 * k, 0.95);
     inkChain(g, TP([
-      { x: cx - 14 * s, y: cy + 1 * s }, { x: cx - 7 * s, y: cy - 11 * s * wide },
-      { x: cx + 7 * s, y: cy - 11.5 * s * wide }, { x: cx + 15 * s, y: cy - 3 * s },
-      { x: cx + 19 * s, y: cy - 8 * s },
-    ]), 3 * k, 5.2 * k, 0.95);
-    // lower lid line
-    inkChain(g, TP([
-      { x: cx - 9 * s, y: cy + 8 * s }, { x: cx, y: cy + 11 * s },
-      { x: cx + 10 * s, y: cy + 6 * s },
+      { x: X(-8), y: cy + 10 * s }, { x: X(0), y: cy + 12 * s }, { x: X(9), y: cy + 8 * s },
     ]), 1.8 * k, 1.8 * k, 0.55, 0xc97e56);
   };
-  const brow = (x0, y0, x1, y1, x2, y2) =>
-    inkChain(g, TP([{ x: x0, y: y0 }, { x: x1, y: y1 }, { x: x2, y: y2 }]),
-             3.4 * k, 4.6 * k, 0.9);
+  const brows = [];
+  const brow = (x0, y0, x1, y1, x2, y2, w) =>
+    brows.push([[{ x: x0, y: y0 }, { x: x1, y: y1 }, { x: x2, y: y2 }], w]);
 
+  const NX = 5, NY = 2, FX = 31, FY = 0; // near eye (big), far eye (small, by contour)
   if (expr === "hit") {
-    inkChain(g, TP([{ x: -24, y: -6 }, { x: -2, y: 14 }]), 5 * k, 5 * k, 0.95);
-    inkChain(g, TP([{ x: -2, y: -6 }, { x: -24, y: 14 }]), 5 * k, 5 * k, 0.95);
-    inkChain(g, TP([{ x: 10, y: -8 }, { x: 34, y: 14 }]), 5.4 * k, 5.4 * k, 0.95);
-    inkChain(g, TP([{ x: 34, y: -8 }, { x: 10, y: 14 }]), 5.4 * k, 5.4 * k, 0.95);
-    brow(-26, -18, -14, -23, -2, -19);
-    brow(8, -20, 22, -25, 36, -20);
+    inkChain(g, TP([{ x: -8, y: -9 }, { x: 18, y: 13 }]), 5.4 * k, 5.4 * k, 0.95);
+    inkChain(g, TP([{ x: 18, y: -9 }, { x: -8, y: 13 }]), 5.4 * k, 5.4 * k, 0.95);
+    inkChain(g, TP([{ x: 26, y: -7 }, { x: 37, y: 9 }]), 4.2 * k, 4.2 * k, 0.95);
+    inkChain(g, TP([{ x: 37, y: -7 }, { x: 26, y: 9 }]), 4.2 * k, 4.2 * k, 0.95);
+    brow(-8, -20, 6, -25, 19, -21, 4.4);
+    brow(27, -21, 33, -23, 39, -19, 3.4);
   } else if (expr === "win") {
-    inkChain(g, TP([{ x: -25, y: 6 }, { x: -13, y: -6 }, { x: -1, y: 6 }]), 4.6 * k, 4.6 * k, 0.95);
-    inkChain(g, TP([{ x: 9, y: 5 }, { x: 22, y: -8 }, { x: 35, y: 5 }]), 5 * k, 5 * k, 0.95);
-    brow(-26, -16, -14, -22, -2, -17);
-    brow(8, -18, 22, -24, 36, -18);
+    inkChain(g, TP([{ x: -9, y: 7 }, { x: 5, y: -7 }, { x: 19, y: 6 }]), 5 * k, 5 * k, 0.95);
+    inkChain(g, TP([{ x: 25, y: 5 }, { x: 32, y: -6 }, { x: 38, y: 3 }]), 4 * k, 4 * k, 0.95);
+    brow(-8, -18, 6, -25, 19, -21, 4.4);
+    brow(27, -21, 33, -24, 39, -19, 3.4);
   } else {
-    const look = expr === "idle" ? { x: 2, y: -4.5 }
-      : expr === "gasp" ? { x: 2, y: -5 } : { x: 4, y: -0.5 };
-    const wide = expr === "gasp" ? 1.22 : 1;
-    eye(-13, 3, 0.88, look.x, look.y, wide);
-    eye(22, 1, 1.02, look.x, look.y, wide);
-    if (expr === "run") {
-      brow(-26, -12, -13, -17, 0, -14);
-      brow(8, -15, 22, -19, 36, -13);
-    } else {
-      brow(-26, -16, -13, -22, 0, -18);
-      brow(8, -19, 22, -25, 36, -19);
+    const look = expr === "idle" ? { x: 3, y: -3 }
+      : expr === "gasp" ? { x: 3, y: -2 } : { x: 4, y: -1 };
+    const wide = expr === "gasp" ? 1.18 : 1;
+    eye(FX, FY, 0.8, 0.55, look.x, look.y, wide, false);
+    eye(NX, NY, 1.15, 1, look.x, look.y, wide, true);
+    if (expr === "run") { // determined: inner ends low
+      brow(-8, -24, 6, -24, 19, -18, 4.4);
+      brow(27, -18, 33, -21, 39, -20, 3.4);
+    } else {              // worried: inner ends raised
+      brow(-8, -17, 6, -23, 19, -25, 4.4);
+      brow(27, -25, 33, -23, 39, -18, 3.4);
     }
   }
-  // nose: small hook, front of center
-  inkChain(g, TP([{ x: 17, y: 10 }, { x: 21, y: 18 }, { x: 18, y: 23 }, { x: 13, y: 22 }]),
-           2.4 * k, 2.2 * k, 0.75, 0xc97e56);
+  // nose is the contour bump; only a nostril tick
+  inkChain(g, TP([{ x: 37, y: 15 }, { x: 40, y: 17 }]), 2.2 * k, 2 * k, 0.7, 0xc97e56);
 
-  // mouths (front teeth near normal size)
+  // mouths sit toward the front of the face (x ~ 24)
   if (expr === "idle") {
-    drawMass(g, TP([{ x: 6, y: 33 }, { x: 13, y: 30 }, { x: 18, y: 34 },
-                    { x: 14, y: 41 }, { x: 8, y: 40 }]), 0x8a3b34,
-             { inkW: 2.6 * k, cx: center.x });
-    g.fillStyle(0xffffff, 1);
-    g.fillPoints(catmull(TP([{ x: 8, y: 33 }, { x: 16, y: 33 }, { x: 14, y: 37 }, { x: 9, y: 37 }]), true, 3), true);
+    drawMass(g, TP([{ x: 18, y: 33 }, { x: 25, y: 31 }, { x: 32, y: 33 },
+                    { x: 30, y: 39 }, { x: 24, y: 41 }, { x: 19, y: 38 }]), 0xffffff,
+             { inkW: 2.4 * k, cx: center.x });
+    inkChain(g, TP([{ x: 19, y: 36 }, { x: 31, y: 36 }]), 1.6 * k, 1.6 * k, 0.6);
   } else if (expr === "gasp") {
-    drawMass(g, TP([{ x: 4, y: 31 }, { x: 12, y: 27 }, { x: 20, y: 31 },
-                    { x: 19, y: 42 }, { x: 11, y: 46 }, { x: 5, y: 41 }]), 0x7c2f2c,
+    drawMass(g, TP([{ x: 19, y: 31 }, { x: 26, y: 28 }, { x: 33, y: 31 },
+                    { x: 32, y: 40 }, { x: 26, y: 45 }, { x: 20, y: 41 }]), 0x7c2f2c,
              { inkW: 2.8 * k, cx: center.x });
     g.fillStyle(0xe2707a, 1);
-    const tg = T(12, 41); g.fillEllipse(tg.x, tg.y, 13 * k, 8 * k);
+    const tg = T(26, 41); g.fillEllipse(tg.x, tg.y, 10 * k, 6 * k);
   } else if (expr === "hit") {
-    drawMass(g, TP([{ x: -2, y: 32 }, { x: 12, y: 28 }, { x: 24, y: 32 },
-                    { x: 20, y: 44 }, { x: 8, y: 47 }, { x: 0, y: 42 }]), 0x8a3b34,
+    drawMass(g, TP([{ x: 12, y: 32 }, { x: 24, y: 28 }, { x: 34, y: 31 },
+                    { x: 31, y: 42 }, { x: 22, y: 47 }, { x: 14, y: 42 }]), 0x8a3b34,
              { inkW: 2.8 * k, cx: center.x });
-    // tongue lolling out
-    drawMass(g, TP([{ x: 6, y: 42 }, { x: 16, y: 42 }, { x: 17, y: 58 },
-                    { x: 11, y: 64 }, { x: 5, y: 57 }]), 0xe2707a,
+    drawMass(g, TP([{ x: 18, y: 42 }, { x: 28, y: 42 }, { x: 29, y: 56 },
+                    { x: 23, y: 62 }, { x: 17, y: 55 }]), 0xe2707a,
              { inkW: 3 * k, cx: center.x });
-    inkChain(g, TP([{ x: 11, y: 47 }, { x: 11, y: 59 }]), 2 * k, 2 * k, 0.6, 0xc24e5c);
-  } else { // run grit / win grin
-    drawMass(g, TP([{ x: -3, y: 30 }, { x: 12, y: 36 }, { x: 27, y: 28 },
-                    { x: 24, y: 40 }, { x: 10, y: 45 }, { x: 0, y: 40 }]), 0x8a3b34,
+    inkChain(g, TP([{ x: 23, y: 46 }, { x: 23, y: 57 }]), 2 * k, 2 * k, 0.6, 0xc24e5c);
+  } else { // run / win: open smile
+    drawMass(g, TP([{ x: 10, y: 30 }, { x: 22, y: 34 }, { x: 34, y: 28 },
+                    { x: 32, y: 39 }, { x: 22, y: 46 }, { x: 13, y: 40 }]), 0x8a3b34,
              { inkW: 2.8 * k, cx: center.x });
     g.fillStyle(0xffffff, 1);
-    g.fillPoints(catmull(TP([{ x: 1, y: 32 }, { x: 12, y: 37 }, { x: 24, y: 31 },
-                             { x: 22, y: 37 }, { x: 11, y: 41 }, { x: 3, y: 37 }]), true, 3), true);
-    inkChain(g, TP([{ x: 8, y: 35 }, { x: 8, y: 40 }]), 1.6 * k, 1.6 * k, 0.6, 0xd8c8b8);
-    inkChain(g, TP([{ x: 16, y: 35 }, { x: 16, y: 40 }]), 1.6 * k, 1.6 * k, 0.6, 0xd8c8b8);
-    if (expr === "win") {
-      g.fillStyle(0xe2707a, 1);
-      const tg = T(12, 41); g.fillEllipse(tg.x, tg.y, 16 * k, 8 * k);
-    }
+    g.fillPoints(catmull(TP([{ x: 13, y: 32 }, { x: 22, y: 35 }, { x: 32, y: 31 },
+                             { x: 31, y: 35 }, { x: 22, y: 38 }, { x: 14, y: 35 }]), true, 3), true);
+    g.fillStyle(0xe2707a, 1);
+    const tg = T(23, 42); g.fillEllipse(tg.x, tg.y, 12 * k, 6 * k);
   }
 
-  // ---- hair: crown mass + bangs locks + side lock (back locks drawn by rig)
+  // ---- hair cap: full back of skull + swept bangs with pointed tips
   drawMass(g, TP([
-    { x: -44, y: 6 }, { x: -46, y: -26 }, { x: -34, y: -48 }, { x: -8, y: -58 },
-    { x: 22, y: -55 }, { x: 42, y: -40 }, { x: 47, y: -14 }, { x: 42, y: 4 },
-    { x: 34, y: -16 }, { x: 26, y: -30 }, { x: 30, y: -12 }, { x: 18, y: -26 },
-    { x: 8, y: -34 }, { x: 10, y: -16 }, { x: -2, y: -28 }, { x: -14, y: -32 },
-    { x: -12, y: -14 }, { x: -26, y: -24 }, { x: -34, y: -10 },
-  ]), hairPal.base, { inkW: 4.8 * k, cx: center.x,
-    shadow: TP([{ x: -44, y: -20 }, { x: -34, y: -46 }, { x: -12, y: -54 },
-                { x: -20, y: -34 }, { x: -30, y: -16 }]), shadowAlpha: 0.55,
-    hi: TP([{ x: -16, y: -50 }, { x: 14, y: -52 }, { x: 30, y: -42 },
-            { x: 8, y: -42 }, { x: -12, y: -42 }]), hiAlpha: 0.5 });
-  // side lock in front of ear, tapered, separated tip
+    { x: -40, y: 20 }, { x: -48, y: -8 }, { x: -44, y: -32 }, { x: -27, y: -50 },
+    { x: -2, y: -57 }, { x: 22, y: -52 }, { x: 38, y: -40 }, { x: 44, y: -26 },
+    { x: 42, y: -8 }, { x: 34, y: -26 }, { x: 28, y: -12 }, { x: 20, y: -28 },
+    { x: 12, y: -14 }, { x: 2, y: -30 }, { x: -6, y: -14 }, { x: -14, y: -26 },
+    { x: -20, y: -6 }, { x: -24, y: 20 },
+  ]), hairPal.base, { inkW: 4.6 * k, cx: center.x,
+    shadow: TP([{ x: -50, y: -8 }, { x: -44, y: -30 }, { x: -30, y: -20 },
+                { x: -30, y: 14 }, { x: -40, y: 20 }]), shadowAlpha: 0.55, shadowColor: HAIR.deep,
+    hi: TP([{ x: -35, y: -36 }, { x: -12, y: -47 }, { x: 18, y: -45 }, { x: 35, y: -34 },
+            { x: 20, y: -36 }, { x: -10, y: -38 }, { x: -31, y: -28 }]), hiAlpha: 0.5 });
+  // bang strand lines from crown whorl
+  const whorl = { x: -10, y: -50 };
+  [[34, -26, 18, -48], [20, -28, 8, -48], [2, -30, -4, -46], [-14, -26, -16, -44]]
+    .forEach(([x, y, mx, my]) =>
+      inkChain(g, TP([whorl, { x: mx, y: my }, { x, y }]), 1.6 * k, 2.6 * k, 0.5, hairPal.deep));
+  // long side lock in front of ear, crossing the jaw, pointed tip
   drawMass(g, TP([
-    { x: -40, y: -16 }, { x: -28, y: -20 }, { x: -26, y: 8 }, { x: -30, y: 38 },
-    { x: -38, y: 58 }, { x: -44, y: 34 }, { x: -45, y: 4 },
-  ]), hairPal.base, { inkW: 4.2 * k, cx: center.x - 30 * k,
-    hi: TP([{ x: -38, y: -10 }, { x: -32, y: -12 }, { x: -33, y: 26 }, { x: -38, y: 40 }]),
+    { x: -24, y: -22 }, { x: -10, y: -24 }, { x: -8, y: 4 }, { x: -12, y: 34 },
+    { x: -20, y: 72 }, { x: -24, y: 40 }, { x: -26, y: 8 },
+  ]), hairPal.base, { inkW: 4 * k, cx: center.x - 20 * k,
+    hi: TP([{ x: -16, y: -14 }, { x: -11, y: -14 }, { x: -12, y: 24 }, { x: -17, y: 40 }]),
     hiAlpha: 0.45 });
-  // front wispy lock at temple
+  // short front wisp over the forehead contour
   drawMass(g, TP([
-    { x: 40, y: -22 }, { x: 47, y: -8 }, { x: 44, y: 22 }, { x: 38, y: 40 },
-    { x: 36, y: 12 }, { x: 37, y: -12 },
-  ]), hairPal.dark, { inkW: 3.8 * k, cx: center.x + 30 * k });
-  // bow on crown
-  drawMass(g, TP([{ x: 2, y: -56 }, { x: -26, y: -70 }, { x: -30, y: -52 }, { x: -8, y: -46 }]),
-           SASH.base, { inkW: 3.6 * k, cx: center.x });
-  drawMass(g, TP([{ x: 6, y: -56 }, { x: 34, y: -72 }, { x: 38, y: -54 }, { x: 14, y: -46 }]),
-           SASH.base, { inkW: 3.6 * k, cx: center.x });
-  const knot = T(4, -55);
-  g.fillStyle(SASH.deep, 1); g.fillCircle(knot.x, knot.y, 8.5 * k);
-  g.lineStyle(3 * k, INK, 0.85); g.strokeCircle(knot.x, knot.y, 8.5 * k);
+    { x: 36, y: -42 }, { x: 46, y: -26 }, { x: 46, y: -10 }, { x: 42, y: -2 },
+    { x: 40, y: -14 }, { x: 35, y: -26 },
+  ]), hairPal.dark, { inkW: 3.6 * k, cx: center.x + 30 * k });
+
+  // brows over the bangs
+  brows.forEach(([pts, w]) => inkChain(g, TP(pts), w * 0.7 * k, w * k, 0.9));
+
+  // small bow at back of crown
+  drawMass(g, TP([{ x: -32, y: -52 }, { x: -52, y: -66 }, { x: -56, y: -46 }, { x: -38, y: -42 }]),
+           SASH.base, { inkW: 3.4 * k, cx: center.x });
+  drawMass(g, TP([{ x: -28, y: -50 }, { x: -23, y: -68 }, { x: -9, y: -61 }, { x: -20, y: -46 }]),
+           SASH.base, { inkW: 3.4 * k, cx: center.x });
+  drawMass(g, TP([{ x: -34, y: -48 }, { x: -46, y: -30 }, { x: -38, y: -28 }, { x: -30, y: -44 }]),
+           SASH.base, { inkW: 3 * k, cx: center.x });
+  const knot = T(-30, -52);
+  g.fillStyle(SASH.deep, 1); g.fillCircle(knot.x, knot.y, 6 * k);
+  g.lineStyle(2.6 * k, INK, 0.85); g.strokeCircle(knot.x, knot.y, 6 * k);
 }
 
 // ---- Authored key poses -------------------------------------------------
@@ -419,114 +444,116 @@ export function drawHead(g, center, angle, expr, k = 1, hairPal = HAIR) {
 const P = (x, y) => ({ x, y });
 const POSES = {
   idle: {
-    pelvis: P(-4, -282), chest: P(4, -398), neck: P(9, -442), head: P(16, -494), headAng: -0.04,
-    shN: P(34, -426), elN: P(64, -356), wrN: P(36, -318), handN: 2.6, fistN: 0.3,
-    shF: P(-24, -436), elF: P(-44, -354), wrF: P(-36, -280), handF: 1.35, fistF: 0.15,
-    hipN: P(12, -290), kneeN: P(17, -154), ankN: P(13, -30), footN: 0,
-    hipF: P(-18, -272), kneeF: P(-8, -156), ankF: P(6, -36), footF: 0.42,
-    hem: [P(-74, -222), P(-38, -208), P(2, -204), P(42, -210), P(76, -228)],
+    pelvis: P(-2, -282), chest: P(0, -398), neck: P(7, -442), head: P(18, -494), headAng: -0.1,
+    shN: P(32, -426), elN: P(56, -346), wrN: P(42, -436), handN: -1.2, fistN: 0.55,
+    shF: P(-26, -436), elF: P(-36, -352), wrF: P(26, -430), handF: -1.5, fistF: 0.55,
+    hipN: P(12, -288), kneeN: P(17, -156), ankN: P(8, -30), footN: 0,
+    hipF: P(-18, -276), kneeF: P(-12, -156), ankF: P(-38, -30), footF: 0.04,
+    hem: [P(-76, -224), P(-40, -208), P(2, -202), P(44, -208), P(78, -226)],
     skirtLag: 0,
   },
   skid: {
-    pelvis: P(-6, -276), chest: P(-42, -388), neck: P(-54, -432), head: P(-56, -486), headAng: -0.38,
-    shN: P(-20, -426), elN: P(-82, -482), wrN: P(-118, -552), handN: -1.9, fistN: 0.2,
-    shF: P(-64, -422), elF: P(-118, -384), wrF: P(-146, -306), handF: 2.0, fistF: 0.2,
-    hipN: P(8, -280), kneeN: P(56, -164), ankN: P(92, -32), footN: -0.28,
-    hipF: P(-20, -272), kneeF: P(-66, -186), ankF: P(-118, -96), footF: 0.85,
-    hem: [P(-96, -206), P(-56, -196), P(-10, -194), P(38, -202), P(84, -220)],
+    pelvis: P(-10, -270), chest: P(-50, -380), neck: P(-62, -423), head: P(-58, -476), headAng: -0.3,
+    shN: P(-30, -418), elN: P(40, -466), wrN: P(104, -514), handN: -0.7, fistN: 0.1,
+    shF: P(-74, -414), elF: P(-140, -464), wrF: P(-196, -520), handF: -2.4, fistF: 0.1,
+    hipN: P(4, -274), kneeN: P(66, -160), ankN: P(110, -34), footN: -0.3,
+    hipF: P(-22, -266), kneeF: P(-2, -146), ankF: P(-56, -34), footF: 0.1,
+    hem: [P(-92, -204), P(-50, -192), P(-4, -188), P(46, -194), P(94, -214)],
     skirtLag: -30,
   },
   hitSquash: {
-    pelvis: P(0, -238), chest: P(30, -330), neck: P(46, -368), head: P(62, -408), headAng: 0.5,
-    shN: P(52, -360), elN: P(96, -420), wrN: P(128, -492), handN: -1.1, fistN: 0.4,
-    shF: P(14, -356), elF: P(-44, -408), wrF: P(-86, -470), handF: -1.9, fistF: 0.4,
-    hipN: P(14, -242), kneeN: P(52, -140), ankN: P(30, -30), footN: 0.1,
-    hipF: P(-14, -240), kneeF: P(-40, -146), ankF: P(-58, -34), footF: -0.15,
-    hem: [P(-88, -176), P(-44, -162), P(4, -158), P(52, -164), P(94, -184)],
+    pelvis: P(-4, -205), chest: P(4, -305), neck: P(10, -348), head: P(24, -388), headAng: 0.45,
+    shN: P(26, -338), elN: P(94, -386), wrN: P(150, -446), handN: -1.0, fistN: 0.1,
+    shF: P(-12, -336), elF: P(-82, -380), wrF: P(-136, -442), handF: -2.1, fistF: 0.1,
+    hipN: P(12, -206), kneeN: P(70, -112), ankN: P(24, -24), footN: 0.1,
+    hipF: P(-14, -204), kneeF: P(-52, -110), ankF: P(-70, -26), footF: -0.15,
+    hem: [P(-96, -150), P(-48, -134), P(0, -130), P(50, -136), P(98, -156)],
     skirtLag: 0,
   },
   hitFall: {
-    pelvis: P(-30, -58), chest: P(-122, -74), neck: P(-168, -80), head: P(-218, -76), headAng: -1.18,
-    shN: P(-146, -98), elN: P(-188, -156), wrN: P(-226, -204), handN: -2.2, fistN: 0.2,
-    shF: P(-136, -52), elF: P(-88, -104), wrF: P(-46, -142), handF: -0.8, fistF: 0.2,
-    hipN: P(-18, -54), kneeN: P(38, -128), ankN: P(66, -34), footN: 0.15,
-    hipF: P(-44, -44), kneeF: P(14, -36), ankF: P(88, -70), footF: 0.9,
-    hem: [P(-116, -30), P(-76, -12), P(-24, -26), P(22, -96), P(56, -70)],
-    skirtLag: 18,
+    pelvis: P(-20, -48), chest: P(-138, -56), neck: P(-184, -60), head: P(-236, -58), headAng: -1.2,
+    shN: P(-150, -62), elN: P(-82, -14), wrN: P(-20, -60), handN: 0.9, fistN: 0.45,
+    shF: P(-150, -72), elF: P(-224, -34), wrF: P(-306, -28), handF: 2.9, fistF: 0.42,
+    hipN: P(-6, -40), kneeN: P(118, -78), ankN: P(236, -24), footN: -0.7,
+    hipF: P(-14, -54), kneeF: P(120, -40), ankF: P(250, -32), footF: -1.0,
+    hem: [P(40, -8), P(66, -30), P(72, -58), P(58, -88), P(30, -105)],
+    skirtLag: 44,
   },
   winCrouch: {
-    pelvis: P(0, -252), chest: P(10, -362), neck: P(16, -404), head: P(22, -456), headAng: -0.16,
-    shN: P(34, -394), elN: P(66, -330), wrN: P(52, -262), handN: 1.2, fistN: 0.5,
-    shF: P(-20, -392), elF: P(-52, -332), wrF: P(-40, -266), handF: 1.8, fistF: 0.5,
-    hipN: P(14, -256), kneeN: P(44, -148), ankN: P(24, -30), footN: 0,
-    hipF: P(-14, -254), kneeF: P(-36, -150), ankF: P(-30, -32), footF: 0.1,
+    pelvis: P(0, -252), chest: P(14, -360), neck: P(22, -402), head: P(30, -454), headAng: -0.16,
+    shN: P(40, -392), elN: P(68, -328), wrN: P(52, -262), handN: 1.2, fistN: 0.5,
+    shF: P(-14, -390), elF: P(-50, -330), wrF: P(-40, -266), handF: 1.8, fistF: 0.5,
+    hipN: P(14, -256), kneeN: P(46, -148), ankN: P(24, -30), footN: 0,
+    hipF: P(-14, -254), kneeF: P(-34, -150), ankF: P(-30, -32), footF: 0.1,
     hem: [P(-82, -190), P(-42, -178), P(2, -174), P(46, -180), P(86, -196)],
     skirtLag: 0,
   },
   winJump: {
-    pelvis: P(0, -336), chest: P(-4, -452), neck: P(-2, -496), head: P(2, -548), headAng: -0.14,
-    shN: P(26, -488), elN: P(60, -566), wrN: P(70, -648), handN: -1.35, fistN: 0.1,
-    shF: P(-30, -486), elF: P(-74, -544), wrF: P(-58, -618), handF: -1.15, fistF: 0.1,
-    hipN: P(14, -340), kneeN: P(52, -248), ankN: P(16, -168), footN: 0.85,
-    hipF: P(-14, -338), kneeF: P(-44, -262), ankF: P(-78, -196), footF: 1.05,
-    hem: [P(-88, -262), P(-46, -246), P(0, -240), P(48, -248), P(90, -268)],
-    skirtLag: 0,
+    pelvis: P(4, -336), chest: P(-4, -452), neck: P(-4, -496), head: P(-2, -548), headAng: -0.2,
+    shN: P(24, -488), elN: P(64, -562), wrN: P(84, -640), handN: -1.3, fistN: 0.1,
+    shF: P(-32, -486), elF: P(-80, -540), wrF: P(-76, -618), handF: -1.7, fistF: 0.1,
+    hipN: P(18, -340), kneeN: P(46, -236), ankN: P(-28, -170), footN: 1.0,
+    hipF: P(-10, -338), kneeF: P(-30, -248), ankF: P(-96, -206), footF: 1.15,
+    hem: [P(-90, -270), P(-46, -250), P(2, -242), P(50, -248), P(92, -264)],
+    skirtLag: 8,
   },
 };
 // 6-key run cycle: contactN, passingN, pushN/flight, contactF, passingF, pushF
+// 6-key run cycle: contactN, passingN, pushN/flight, contactF, passingF, pushF
+// Torso pitched ~28deg; arms pump fist-to-chin / fist-to-hip with ~90deg elbows.
 const RUN_KEYS = [
-  { // contact: near heel plants just ahead of pelvis, torso pitched 16deg
-    pelvis: P(0, -268), chest: P(46, -386), neck: P(60, -430), head: P(70, -482), headAng: 0.08,
-    shN: P(70, -422), elN: P(6, -348), wrN: P(30, -276), handN: 0.9, fistN: 0.9,
-    shF: P(24, -420), elF: P(72, -366), wrF: P(108, -408), handF: -0.6, fistF: 0.9,
-    hipN: P(12, -272), kneeN: P(66, -168), ankN: P(74, -34), footN: -0.2,
-    hipF: P(-12, -266), kneeF: P(-58, -196), ankF: P(-112, -122), footF: 0.95,
-    hem: [P(-92, -208), P(-50, -194), P(-2, -188), P(46, -196), P(86, -214)],
+  { // contact near: heel strikes ahead, far leg kicked up behind
+    pelvis: P(0, -266), chest: P(56, -376), neck: P(76, -416), head: P(92, -466), headAng: 0.12,
+    shN: P(86, -408), elN: P(16, -360), wrN: P(46, -286), handN: 1.0, fistN: 0.9,
+    shF: P(40, -406), elF: P(92, -340), wrF: P(142, -402), handF: -0.8, fistF: 0.9,
+    hipN: P(12, -270), kneeN: P(62, -156), ankN: P(96, -34), footN: -0.25,
+    hipF: P(-12, -264), kneeF: P(-66, -160), ankF: P(-186, -196), footF: 1.1,
+    hem: [P(-104, -214), P(-56, -192), P(-4, -184), P(48, -186), P(92, -204)],
     skirtLag: 30,
   },
-  { // passing: support foot under pelvis, knee flexed, swing knee drives fwd
-    pelvis: P(2, -262), chest: P(48, -380), neck: P(62, -424), head: P(72, -476), headAng: 0.09,
-    shN: P(72, -416), elN: P(30, -338), wrN: P(64, -278), handN: 0.6, fistN: 0.9,
-    shF: P(26, -414), elF: P(58, -352), wrF: P(96, -330), handF: -0.3, fistF: 0.9,
-    hipN: P(14, -266), kneeN: P(34, -148), ankN: P(10, -30), footN: 0.05,
-    hipF: P(-10, -260), kneeF: P(62, -210), ankF: P(8, -132), footF: 0.7,
-    hem: [P(-88, -202), P(-46, -188), P(0, -182), P(48, -190), P(88, -208)],
+  { // passing near: support under pelvis, far knee drives forward
+    pelvis: P(2, -258), chest: P(60, -368), neck: P(80, -408), head: P(96, -458), headAng: 0.13,
+    shN: P(90, -400), elN: P(50, -326), wrN: P(116, -286), handN: 0.5, fistN: 0.9,
+    shF: P(44, -398), elF: P(54, -316), wrF: P(126, -346), handF: -0.4, fistF: 0.9,
+    hipN: P(14, -262), kneeN: P(40, -142), ankN: P(6, -30), footN: 0.05,
+    hipF: P(-10, -256), kneeF: P(90, -190), ankF: P(-4, -108), footF: 0.8,
+    hem: [P(-98, -200), P(-52, -184), P(0, -176), P(54, -176), P(108, -196)],
     skirtLag: 34,
   },
-  { // push/flight: toe-off extended, front thigh near horizontal, highest
-    pelvis: P(4, -290), chest: P(52, -406), neck: P(66, -450), head: P(76, -502), headAng: 0.07,
-    shN: P(76, -442), elN: P(96, -368), wrN: P(134, -352), handN: -0.4, fistN: 0.9,
-    shF: P(30, -440), elF: P(-16, -364), wrF: P(12, -294), handF: 0.95, fistF: 0.9,
-    hipN: P(16, -294), kneeN: P(-28, -192), ankN: P(-74, -44), footN: 1.05,
-    hipF: P(-8, -288), kneeF: P(78, -250), ankF: P(44, -148), footF: 0.5,
-    hem: [P(-96, -224), P(-52, -208), P(-2, -200), P(50, -208), P(92, -228)],
+  { // push near / flight: near leg fully extended back, far thigh horizontal
+    pelvis: P(6, -288), chest: P(66, -396), neck: P(88, -435), head: P(106, -484), headAng: 0.1,
+    shN: P(98, -427), elN: P(148, -359), wrN: P(194, -425), handN: -0.8, fistN: 0.9,
+    shF: P(52, -425), elF: P(-20, -381), wrF: P(14, -309), handF: 1.0, fistF: 0.9,
+    hipN: P(18, -292), kneeN: P(-48, -186), ankN: P(-120, -92), footN: 1.15,
+    hipF: P(-6, -286), kneeF: P(116, -272), ankF: P(88, -150), footF: 0.45,
+    hem: [P(-108, -232), P(-54, -210), P(4, -204), P(62, -214), P(120, -236)],
     skirtLag: 40,
   },
   { // contact far
-    pelvis: P(0, -268), chest: P(46, -386), neck: P(60, -430), head: P(70, -482), headAng: 0.08,
-    shN: P(70, -422), elN: P(118, -366), wrN: P(152, -410), handN: -0.65, fistN: 0.9,
-    shF: P(24, -420), elF: P(-36, -346), wrF: P(-2, -278), handF: 0.9, fistF: 0.9,
-    hipN: P(12, -266), kneeN: P(-46, -198), ankN: P(-100, -124), footN: 0.95,
-    hipF: P(-12, -272), kneeF: P(54, -170), ankF: P(62, -34), footF: -0.2,
-    hem: [P(-92, -208), P(-50, -194), P(-2, -188), P(46, -196), P(86, -214)],
+    pelvis: P(0, -266), chest: P(56, -376), neck: P(76, -416), head: P(92, -466), headAng: 0.12,
+    shN: P(86, -408), elN: P(138, -342), wrN: P(188, -404), handN: -0.8, fistN: 0.9,
+    shF: P(40, -406), elF: P(-30, -358), wrF: P(0, -284), handF: 1.0, fistF: 0.9,
+    hipN: P(12, -264), kneeN: P(-42, -160), ankN: P(-162, -196), footN: 1.1,
+    hipF: P(-12, -270), kneeF: P(38, -156), ankF: P(72, -34), footF: -0.25,
+    hem: [P(-104, -214), P(-56, -192), P(-4, -184), P(48, -186), P(92, -204)],
     skirtLag: 30,
   },
-  { // passing far support
-    pelvis: P(2, -262), chest: P(48, -380), neck: P(62, -424), head: P(72, -476), headAng: 0.09,
-    shN: P(72, -416), elN: P(102, -352), wrN: P(140, -332), handN: -0.3, fistN: 0.9,
-    shF: P(26, -414), elF: P(-16, -338), wrF: P(22, -280), handF: 0.65, fistF: 0.9,
-    hipN: P(14, -260), kneeN: P(74, -212), ankN: P(22, -134), footN: 0.7,
-    hipF: P(-10, -266), kneeF: P(22, -148), ankF: P(-2, -30), footF: 0.05,
-    hem: [P(-88, -202), P(-46, -188), P(0, -182), P(48, -190), P(88, -208)],
+  { // passing far support: near knee drives forward
+    pelvis: P(2, -258), chest: P(60, -368), neck: P(80, -408), head: P(96, -458), headAng: 0.13,
+    shN: P(90, -400), elN: P(100, -318), wrN: P(172, -348), handN: -0.4, fistN: 0.9,
+    shF: P(44, -398), elF: P(4, -324), wrF: P(70, -284), handF: 0.5, fistF: 0.9,
+    hipN: P(14, -256), kneeN: P(114, -190), ankN: P(20, -108), footN: 0.8,
+    hipF: P(-10, -262), kneeF: P(16, -142), ankF: P(-18, -30), footF: 0.05,
+    hem: [P(-98, -200), P(-52, -184), P(0, -176), P(56, -176), P(118, -194)],
     skirtLag: 34,
   },
-  { // push far / flight
-    pelvis: P(4, -290), chest: P(52, -406), neck: P(66, -450), head: P(76, -502), headAng: 0.07,
-    shN: P(76, -442), elN: P(28, -364), wrN: P(58, -296), handN: 0.95, fistN: 0.9,
-    shF: P(30, -440), elF: P(52, -366), wrF: P(92, -350), handF: -0.4, fistF: 0.9,
-    hipN: P(16, -288), kneeN: P(90, -252), ankN: P(58, -150), footN: 0.5,
-    hipF: P(-8, -294), kneeF: P(-40, -194), ankF: P(-86, -46), footF: 1.05,
-    hem: [P(-96, -224), P(-52, -208), P(-2, -200), P(50, -208), P(92, -228)],
+  { // push far / flight: far leg extended back, near thigh horizontal
+    pelvis: P(6, -288), chest: P(66, -396), neck: P(88, -435), head: P(106, -484), headAng: 0.1,
+    shN: P(98, -427), elN: P(26, -383), wrN: P(60, -311), handN: 1.0, fistN: 0.9,
+    shF: P(52, -425), elF: P(102, -357), wrF: P(148, -423), handF: -0.8, fistF: 0.9,
+    hipN: P(18, -286), kneeN: P(140, -272), ankN: P(112, -150), footN: 0.45,
+    hipF: P(-6, -292), kneeF: P(-72, -186), ankF: P(-144, -92), footF: 1.15,
+    hem: [P(-108, -232), P(-54, -210), P(4, -204), P(64, -214), P(136, -238)],
     skirtLag: 40,
   },
 ];
@@ -544,6 +571,341 @@ function morphPose(a, b, t) {
 }
 const clonePose = (p) => morphPose(p, p, 0);
 
+// Hair: 4 overlapping tapered strand-clumps (ref: hair is the biggest mass,
+// S-curved clumps, pointed separated tips, highlight band following flow).
+// Run: streams horizontally behind; skid: surges forward; fall: ground fan.
+// Hair: 5 separate tapered strand-clumps rooted on the back of the skull.
+// Each clump is a ribbon along an S-curved spine (angle + length from root),
+// fat in the middle, pointed tip; tips are spread 10-20deg apart so they read
+// as separate locks. Angles: 90 = straight down, 180 = straight back (-x).
+function drawHairMass(g, q, state, t, speedK, hairLag, phaseTime) {
+  const D = Math.PI / 180;
+  const strand = (root, a, L, w, bow, sc, ph, fill, hiOn, clampY) => {
+    const dx = Math.cos(a), dy = Math.sin(a), nx = -dy, ny = dx;
+    const N = 7, left = [], right = [], spine = [];
+    const cl = (p) => (clampY === undefined ? p : { x: p.x, y: Math.min(p.y, clampY) });
+    for (let j = 0; j <= N; j++) {
+      const s = j / N;
+      const off = bow * Math.sin(Math.PI * s) + sc * s * Math.sin(2 * Math.PI * s + ph);
+      const c = { x: root.x + dx * L * s + nx * off, y: root.y + dy * L * s + ny * off };
+      // narrow at the skull, fullest ~40% down, pointed tip
+      const hw = w * 0.5 * (0.5 + 1.45 * s) * Math.pow(1 - s, 0.72);
+      spine.push(cl(c));
+      left.push(cl({ x: c.x + nx * hw, y: c.y + ny * hw }));
+      right.push(cl({ x: c.x - nx * hw, y: c.y - ny * hw }));
+    }
+    const pts = [];
+    for (let j = 0; j < N; j++) pts.push(left[j]);
+    pts.push(spine[N]);
+    for (let j = N - 1; j >= 0; j--) pts.push(right[j]);
+    drawMass(g, pts, fill, {
+      inkW: 4, cx: root.x - 20,
+      shadow: [spine[1], spine[3], spine[5], right[5], right[3], right[1]],
+      shadowAlpha: 0.4, shadowColor: HAIR.deep,
+    });
+    if (hiOn) {
+      inkChain(g, [lp(spine[2], left[2], 0.5), lp(spine[3], left[3], 0.5),
+                   lp(spine[4], left[4], 0.5)], 6, 2.5, 0.5, HAIR.hi);
+    }
+    inkChain(g, [spine[2], spine[3], spine[4], spine[5], spine[6]],
+             2.6, 1.6, 0.5, HAIR.deep);
+  };
+
+  const fallen = state === "hit" && phaseTime > 0.4;
+  if (fallen) {
+    const h = q.head;
+    // [dx, dy, angleDeg, length, width, bow, fill, hi] — short, wide, overlapping fan pooled round the head
+    const locks = [
+      [-22, -20, 204, 96, 50, 20, HAIR.dark, false],
+      [-30, -12, 196, 128, 64, -22, HAIR.base, true],
+      [-34, 0, 187, 138, 66, 20, HAIR.dark, false],
+      [-30, 10, 180, 132, 60, -18, HAIR.base, true],
+      [-22, 16, 174, 118, 50, 14, HAIR.dark, false],
+      [-10, 18, 157, 104, 46, -8, HAIR.base, true],
+      [18, 28, 10, 78, 32, 8, HAIR.dark, false],
+    ];
+    for (let i = 0; i < locks.length; i++) {
+      const L = locks[i];
+      strand({ x: h.x + L[0], y: Math.min(h.y + L[1], -26) }, L[2] * D, L[3],
+             L[4], L[5], 14, i * 1.7, L[6], L[7], -3);
+    }
+    return;
+  }
+
+  const ang = q.headAng || 0, ca = Math.cos(ang), sa = Math.sin(ang);
+  const R = (x, y) => ({ x: q.head.x + x * ca - y * sa, y: q.head.y + x * sa + y * ca });
+  // roots hug the skull: nape -> back of crown (none above the skull top)
+  const roots = [R(-30, 18), R(-38, 4), R(-40, -10), R(-36, -24), R(-26, -34)];
+  const SET = {
+    idle: { a: [99, 105, 111, 118, 127], l: [180, 220, 212, 180, 130], bk: 1, sc: 9, f: 2.4, amp: 1.5 },
+    run:  { a: [150, 158, 166, 173, 180], l: [150, 192, 200, 178, 128], bk: 0.55, sc: 15, f: 11, amp: 4 },
+    skid: { a: [100, 112, 124, 136, 150], l: [160, 200, 205, 180, 135], bk: 0.8, sc: 14, f: 6, amp: 3 },
+    win:  { a: [112, 124, 136, 148, 160], l: [170, 210, 205, 180, 135], bk: 0.8, sc: 14, f: 5, amp: 3 },
+    hit:  { a: [60, 76, 92, 108, 126], l: [145, 185, 190, 170, 130], bk: 0.9, sc: 14, f: 8, amp: 3 },
+  };
+  const S = SET[state] || SET.idle;
+  const bows = [4, 10, 16, 16, 10];
+  const widths = [46, 56, 56, 48, 38];
+  const cols = [HAIR.deep, HAIR.dark, HAIR.base, HAIR.dark, HAIR.base];
+  const lenK = state === "run" ? 1 + speedK * 0.08 : 1;
+  const tipOf = (i, f) => {
+    const a = S.a[i] * D;
+    return { x: roots[i].x + Math.cos(a) * S.l[i] * lenK * f,
+             y: roots[i].y + Math.sin(a) * S.l[i] * lenK * f };
+  };
+  // skull cap + curtain: follows the crown, stays behind the ear/neck line
+  drawMass(g, [
+    R(4, -47), R(-14, -48), R(-32, -40), tipOf(4, 0.5), tipOf(4, 0.9), tipOf(3, 0.92),
+    tipOf(2, 0.92), tipOf(1, 0.92), tipOf(0, 0.9), tipOf(0, 0.45),
+    R(-22, 24), R(-10, 8),
+  ], HAIR.dark, { inkW: 4.4, cx: q.head.x - 30 });
+  for (let i = 0; i < 5; i++) {
+    const a = S.a[i] * D + hairLag * 0.45 +
+      Math.sin(t * S.f + i * 1.1) * S.amp * D;
+    strand(roots[i], a, S.l[i] * lenK, widths[i], bows[i] * S.bk, S.sc,
+           t * S.f * 0.5 + i * 1.3, cols[i], i >= 2);
+  }
+}
+
+// Dress as cloth: fitted bodice, fold-lobe skirt, deep curved fold shadows,
+// wavy hem streaming in run, long sash tails.
+// Dress as cloth: soft fitted bodice, closed bell skirt with scalloped hem,
+// deep radiating folds, bow + wavy ribbon sash tails.
+function drawDress(gd, q, state, t) {
+  const axis = { x: q.neck.x - q.pelvis.x, y: q.neck.y - q.pelvis.y };
+  const am = Math.hypot(axis.x, axis.y) || 1;
+  const perp = { x: -axis.y / am, y: axis.x / am };
+  const up = { x: axis.x / am, y: axis.y / am };
+  const at = (center, frontW, backW) => ({
+    front: { x: center.x + perp.x * frontW, y: center.y + perp.y * frontW },
+    back: { x: center.x - perp.x * backW, y: center.y - perp.y * backW },
+  });
+  const waistC = lp(q.pelvis, q.chest, 0.46);
+  const ribC = lp(q.pelvis, q.chest, 0.8);
+  const bustC = lp(q.chest, q.neck, 0.22);
+  const shoulderC = lp(q.chest, q.neck, 0.74);
+  const hip = at(q.pelvis, 48, 52);
+  const waist = at(waistC, 27, 28);
+  const rib = at(ribC, 33, 33);
+  const bust = at(bustC, 45, 37);
+  const shoulder = at(shoulderC, 34, 36);
+  const run = state === "run";
+  const lag = q.skirtLag || 0;
+
+  // hem: lag drags the trailing side only, so the front never opens into a slit
+  const hem = q.hem.map((p, i) => {
+    const w = lag >= 0 ? 1 - i * 0.2 : 0.2 + i * 0.2;
+    return {
+      x: p.x - lag * w,
+      y: p.y - (run ? (4 - i) * 3 : 0) +
+         Math.sin(t * (run ? 13 : 3.2) + i * 1.7) * (run ? 6 : 2.5),
+    };
+  });
+  // scalloped hem: pose points are fold valleys, midpoints are rounded lobes
+  const hemFine = [];
+  for (let i = 0; i < 4; i++) {
+    hemFine.push(hem[i]);
+    hemFine.push({
+      x: (hem[i].x + hem[i + 1].x) / 2,
+      y: (hem[i].y + hem[i + 1].y) / 2 + 10 +
+         Math.sin(t * (run ? 11 : 2.8) + i * 2.3) * (run ? 4 : 1.5),
+    });
+  }
+  hemFine.push(hem[4]);
+
+  // cast shadow of skirt on legs
+  gd.fillStyle(0x6b4a34, 0.2);
+  gd.fillPoints(catmull([
+    ...hemFine, ...hemFine.slice().reverse().map((p) => ({ x: p.x, y: p.y + 20 })),
+  ], true, 4), true);
+
+  // bell flare: side seams bow outward (convex), never inward
+  const skirtBackMid = {
+    x: (hip.back.x + hem[0].x) / 2 - 8, y: (hip.back.y + hem[0].y) / 2 - 4,
+  };
+  const skirtFrontMid = {
+    x: (hip.front.x + hem[4].x) / 2 + 9, y: (hip.front.y + hem[4].y) / 2 - 4,
+  };
+  const blade = { x: bust.back.x - perp.x * 3, y: bust.back.y - perp.y * 3 };
+  const bustApex = { x: bust.front.x - up.x * 6, y: bust.front.y - up.y * 6 };
+  const upperChest = lp(bust.front, shoulder.front, 0.6);
+  const underBust = { x: rib.front.x + perp.x * 3, y: rib.front.y + perp.y * 3 };
+  const dressPts = [
+    shoulder.back, blade, rib.back, waist.back, hip.back, skirtBackMid,
+    ...hemFine, skirtFrontMid, hip.front, waist.front, underBust, bustApex,
+    upperChest, shoulder.front,
+    lp(shoulder.front, shoulder.back, 0.32), lp(shoulder.back, shoulder.front, 0.3),
+  ];
+  const shadowPts = [
+    shoulder.back, blade, rib.back, waist.back, hip.back, skirtBackMid, hem[0],
+    hemFine[1],
+    { x: hemFine[1].x + 10, y: hemFine[1].y - 26 },
+    { x: hip.back.x + 22, y: hip.back.y },
+    { x: waist.back.x + 14, y: waist.back.y },
+    { x: rib.back.x + 15, y: rib.back.y },
+    { x: bust.back.x + 15, y: bust.back.y },
+  ];
+  drawMass(gd, dressPts, DRESS.base, { inkW: 5.4, cx: q.pelvis.x,
+    shadow: shadowPts, shadowAlpha: 0.55, shadowColor: DRESS.shadow });
+
+  // front light panel on skirt
+  gd.fillStyle(DRESS.hi, 0.55);
+  gd.fillPoints(catmull([
+    { x: hip.front.x - 14, y: hip.front.y + 8 },
+    { x: skirtFrontMid.x - 10, y: skirtFrontMid.y },
+    { x: hem[4].x - 10, y: hem[4].y - 12 },
+    { x: hemFine[7].x, y: hemFine[7].y - 18 },
+    { x: (hip.front.x + hem[3].x) / 2 + 6, y: (hip.front.y + hem[3].y) / 2 },
+  ], true, 4), true);
+
+  // deep radiating fold wedges: waist gather -> hem valleys
+  for (const k of [1, 2, 3]) {
+    const top0 = lp(waist.back, waist.front, 0.2 + (k - 1) * 0.3);
+    const top = { x: top0.x, y: top0.y + 24 };
+    const bot = hem[k];
+    const mid = { x: (top.x + bot.x) / 2 + (k - 2) * 6, y: (top.y + bot.y) / 2 };
+    const lobe = lp(hem[k], hemFine[2 * k - 1], 0.75);
+    gd.fillStyle(DRESS.shadow, 0.7);
+    gd.fillPoints(catmull([
+      top, mid, { x: bot.x, y: bot.y - 2 },
+      { x: lobe.x, y: lobe.y - 6 },
+      { x: (mid.x + lobe.x) / 2 - 4, y: mid.y + 10 },
+      { x: top.x - 5, y: top.y + 14 },
+    ], true, 4), true);
+    gd.fillStyle(DRESS.deep, 0.45);
+    gd.fillPoints(catmull([
+      mid, { x: bot.x, y: bot.y - 2 },
+      { x: lp(bot, lobe, 0.45).x, y: lp(bot, lobe, 0.45).y - 4 },
+      { x: mid.x - 7, y: mid.y + 16 },
+    ], true, 4), true);
+    inkChain(gd, [top, mid, { x: bot.x, y: bot.y - 3 }], 2.2, 4.2, 0.7, DRESS.deep);
+  }
+  // short gather ticks under the sash
+  for (const f of [0.1, 0.38, 0.66, 0.9]) {
+    const a = lp(waist.back, waist.front, f);
+    inkChain(gd, [{ x: a.x, y: a.y + 18 },
+                  { x: a.x + (f - 0.5) * 14, y: a.y + 40 }], 2.6, 1.2, 0.5, DRESS.deep);
+  }
+  // under-hem band (inside of skirt catching shadow)
+  gd.fillStyle(DRESS.deep, 0.38);
+  gd.fillPoints(catmull([
+    ...hemFine,
+    ...hemFine.slice().reverse().map((p) => ({ x: p.x, y: p.y - 11 })),
+  ], true, 4), true);
+
+  // bodice: soft under-bust shadow + side seam curve
+  gd.fillStyle(DRESS.shadow, 0.6);
+  gd.fillPoints(catmull([
+    underBust,
+    { x: bustApex.x - perp.x * 8 - up.x * 14, y: bustApex.y - perp.y * 8 - up.y * 14 },
+    { x: bustC.x + perp.x * 14 - up.x * 20, y: bustC.y + perp.y * 14 - up.y * 20 },
+    { x: ribC.x + perp.x * 8, y: ribC.y + perp.y * 8 },
+    { x: waist.front.x - perp.x * 8 + up.x * 16, y: waist.front.y - perp.y * 8 + up.y * 16 },
+  ], true, 4), true);
+  inkChain(gd, [
+    { x: bustApex.x - perp.x * 10 - up.x * 12, y: bustApex.y - perp.y * 10 - up.y * 12 },
+    { x: bustC.x + perp.x * 18 - up.x * 20, y: bustC.y + perp.y * 18 - up.y * 20 },
+    { x: bustC.x + perp.x * 4 - up.x * 16, y: bustC.y + perp.y * 4 - up.y * 16 },
+  ], 3, 1.4, 0.5, DRESS.deep);
+
+  if (state === "hit") {
+    const gy = (v) => Math.min(v, -2);
+    gd.fillStyle(DRESS.shadow, 0.4);
+    // thin fold wedges radiating from the waist to each inner hem point
+    for (let i = 1; i < hem.length - 1; i++) {
+      const hx = hem[i].x, hy = hem[i].y;
+      const dx = hx - waistC.x, dy = hy - waistC.y;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / len, ny = dx / len;
+      const w = 7 + (i % 2) * 3;
+      gd.fillPoints([
+        { x: waistC.x + dx * 0.3, y: gy(waistC.y + dy * 0.3) },
+        { x: hx - dx * 0.04 + nx * w, y: gy(hy - dy * 0.04 + ny * w) },
+        { x: hx - dx * 0.04 - nx * w, y: gy(hy - dy * 0.04 - ny * w) },
+      ], true);
+    }
+  }
+
+  // neck + scoop + straps
+  drawMass(gd, [
+    { x: q.neck.x - 13, y: q.neck.y - 28 }, { x: q.neck.x + 13, y: q.neck.y - 28 },
+    { x: q.neck.x + 15, y: q.neck.y + 16 }, { x: q.neck.x - 14, y: q.neck.y + 16 },
+  ], SKIN.base, { ink: false,
+    shadow: [{ x: q.neck.x - 13, y: q.neck.y - 28 }, { x: q.neck.x - 2, y: q.neck.y - 28 },
+             { x: q.neck.x - 3, y: q.neck.y + 14 }, { x: q.neck.x - 14, y: q.neck.y + 14 }],
+    shadowAlpha: 0.55 });
+  const scoopL = lp(shoulder.back, shoulder.front, 0.3);
+  const scoopR = lp(shoulder.back, shoulder.front, 0.7);
+  const scoopMid = {
+    x: (scoopL.x + scoopR.x) / 2 - up.x * 20, y: (scoopL.y + scoopR.y) / 2 - up.y * 20,
+  };
+  gd.fillStyle(SKIN.base, 1);
+  gd.fillPoints(catmull([scoopL, scoopR, scoopMid], true, 5), true);
+  inkChain(gd, [scoopL, scoopMid, scoopR], 4, 4, 0.8);
+  inkChain(gd, [{ x: shoulder.back.x + 6, y: shoulder.back.y - 4 },
+                { x: scoopL.x, y: scoopL.y }], 9, 9, 1, DRESS.base);
+  inkChain(gd, [{ x: shoulder.front.x - 6, y: shoulder.front.y - 4 },
+                { x: scoopR.x, y: scoopR.y }], 9, 9, 1, DRESS.base);
+
+  // sash band
+  const sashTopB = { x: waist.back.x + up.x * 14, y: waist.back.y + up.y * 14 };
+  const sashTopF = { x: waist.front.x + up.x * 13, y: waist.front.y + up.y * 13 };
+  const sashBotF = { x: waist.front.x - up.x * 16 + perp.x * 2, y: waist.front.y - up.y * 16 + perp.y * 2 };
+  const sashBotB = { x: waist.back.x - up.x * 17 - perp.x * 2, y: waist.back.y - up.y * 17 - perp.y * 2 };
+  const sashMidT = { x: (sashTopB.x + sashTopF.x) / 2 - up.x * 8, y: (sashTopB.y + sashTopF.y) / 2 - up.y * 8 };
+  const sashMidB = { x: (sashBotB.x + sashBotF.x) / 2 - up.x * 8, y: (sashBotB.y + sashBotF.y) / 2 - up.y * 8 };
+  const knot = { x: waist.back.x + perp.x * 4, y: waist.back.y + perp.y * 4 };
+
+  // ribbon tails: tapered wavy cloth strips with notched tips
+  const dirX = -0.35 - (lag / 40) * 0.85;
+  const dirY = 1 - Math.min(0.78, (Math.abs(lag) / 40) * 0.78);
+  const ribbon = (dx, dy, len, ph, col, w0, w1) => {
+    const dm = Math.hypot(dx, dy) || 1;
+    const d = { x: dx / dm, y: dy / dm };
+    const n = { x: -d.y, y: d.x };
+    const L = [], R = [];
+    const N = 6;
+    let tip = knot;
+    for (let i = 0; i <= N; i++) {
+      const s = i / N;
+      const wob = Math.sin(t * (run ? 11 : 2.6) - s * 4.2 + ph) * (run ? 15 : 6) * s;
+      const cx = knot.x + d.x * len * s + n.x * wob;
+      const cy = knot.y + d.y * len * s + n.y * wob + s * s * (run ? 24 : 6);
+      const w = w0 + (w1 - w0) * s;
+      L.push({ x: cx + n.x * w, y: cy + n.y * w });
+      R.push({ x: cx - n.x * w, y: cy - n.y * w });
+      if (i === N) tip = { x: cx - d.x * 13, y: cy - d.y * 13 };
+    }
+    drawMass(gd, [...L, tip, ...R.reverse()], col, { inkW: 3.4, cx: knot.x });
+  };
+  const tailLen = run ? 128 : 92;
+  ribbon(dirX - 0.12, dirY + 0.22, tailLen * 0.82, 1.7, SASH.deep, 6, 13);
+  ribbon(dirX, dirY - 0.08, tailLen, 0, SASH.base, 6, 15);
+
+  drawMass(gd, [sashTopB, sashMidT, sashTopF, sashBotF, sashMidB, sashBotB],
+           SASH.base, { inkW: 4.2, cx: waistC.x,
+             hi: [sashTopB, sashMidT, sashTopF,
+                  { x: sashTopF.x - up.x * 9, y: sashTopF.y - up.y * 9 },
+                  { x: sashMidT.x - up.x * 9, y: sashMidT.y - up.y * 9 },
+                  { x: sashTopB.x - up.x * 9, y: sashTopB.y - up.y * 9 }], hiAlpha: 0.8 });
+
+  // bow loops + knot
+  const bob = Math.sin(t * (run ? 12 : 3)) * (run ? 4 : 1.5);
+  drawMass(gd, [
+    knot, { x: knot.x - 22, y: knot.y - 26 + bob },
+    { x: knot.x - 44, y: knot.y - 16 + bob }, { x: knot.x - 40, y: knot.y + 2 + bob },
+    { x: knot.x - 18, y: knot.y + 4 },
+  ], SASH.base, { inkW: 3.4, cx: knot.x });
+  drawMass(gd, [
+    knot, { x: knot.x - 14, y: knot.y + 8 },
+    { x: knot.x - 34, y: knot.y + 24 - bob }, { x: knot.x - 22, y: knot.y + 36 - bob },
+    { x: knot.x - 2, y: knot.y + 20 },
+  ], SASH.deep, { inkW: 3.4, cx: knot.x });
+  gd.fillStyle(SASH.deep, 1); gd.fillCircle(knot.x, knot.y, 10);
+  gd.lineStyle(3.2, INK, 0.85); gd.strokeCircle(knot.x, knot.y, 10);
+}
+
+
 export class XiaobaiRig {
   constructor(scene, x, groundY) {
     this.scene = scene;
@@ -558,8 +920,8 @@ export class XiaobaiRig {
     this.gDress = scene.add.graphics();
     this.gHead = scene.add.graphics();
     this.gNearArm = scene.add.graphics();
-    this.body.add([this.gFarArm, this.gFarLeg, this.gNearLeg,
-                   this.gDress, this.gHair, this.gHead, this.gNearArm]);
+    this.body.add([this.gFarArm, this.gFarLeg, this.gHair, this.gNearLeg,
+                   this.gDress, this.gHead, this.gNearArm]);
     this.pose = clonePose(POSES.idle);
     this.expr = "idle";
     this.prevVx = 0;
@@ -619,6 +981,15 @@ export class XiaobaiRig {
   update(input, dt) {
     const { state, t, vx, dir: facing } = input;
     const target = this.targetPose(input);
+    // longer legs: upper body rises, ankles stay planted (hit/fall exempt)
+    const lift = state === "hit" ? 0 : state === "skid" ? 10 : 15;
+    if (lift) {
+      for (const k of ["pelvis","chest","neck","head","shN","elN","wrN","shF","elF","wrF","hipN","hipF"])
+        target[k] = { x: target[k].x, y: target[k].y - lift };
+      target.kneeN = { x: target.kneeN.x, y: target.kneeN.y - lift * 0.45 };
+      target.kneeF = { x: target.kneeF.x, y: target.kneeF.y - lift * 0.45 };
+      target.hem = target.hem.map((p) => ({ x: p.x, y: p.y - lift * 0.82 }));
+    }
     const accel = (vx - this.prevVx) / Math.max(dt, 0.001);
     this.prevVx = vx;
     this.hairLag += ((accel * 0.00022) - this.hairLag) * Math.min(1, dt * 6);
@@ -635,220 +1006,35 @@ export class XiaobaiRig {
     const speedK = Math.min(1, Math.abs(vx) / 362);
 
     // ---- far arm + leg (darker, slightly thinner = depth) ----
-    this.gFarArm.clear();
-    drawLimb(this.gFarArm, armStations(q.shF, q.elF, q.wrF, 0.92), SKIN_FAR, { inkW: 4.8 });
-    drawHand(this.gFarArm, q.wrF, q.handF, SKIN_FAR, 0.92, q.fistF);
+    // Fallen only: far arm flops past the head onto the hair pool, so it
+    // draws after hair (else the grounded arm is fully occluded).
+    const drawFarArm = () => {
+      this.gFarArm.clear();
+      drawLimb(this.gFarArm, armStations(q.shF, q.elF, q.wrF, 0.92), SKIN_FAR, { inkW: 4.8 });
+      drawHand(this.gFarArm, q.wrF, q.handF, SKIN_FAR, 0.92, q.fistF);
+    };
+    const fallen = state === "hit" && input.phaseTime > 0.4;
+    if (fallen !== this.farArmLate) {
+      this.farArmLate = fallen;
+      this.body.moveTo(this.gFarArm, fallen ? 3 : 0);
+    }
+    if (!fallen) drawFarArm();
 
     this.gFarLeg.clear();
     drawLimb(this.gFarLeg, legStations(q.hipF, q.kneeF, q.ankF, 0.94), SKIN_FAR, { inkW: 5 });
     drawFoot(this.gFarLeg, q.ankF, q.footF, SKIN_FAR, 0.94);
 
-    // ---- hair: broad back curtain (crown -> hip) + 2 subordinate locks.
-    // Round-2 critique: 3 equal locks read as tentacles/cape. Now one mass,
-    // sections separate only in the lower third, blunt tapered ends, hair
-    // ends at hip level, belly lags but roots stay attached to the skull.
-    const g = this.gHair;
-    g.clear();
-    const fallen = state === "hit" && input.phaseTime > 0.4;
-    const surge = state === "skid" ? 56 : 0; // hair surges forward on skid
-    const sway = -speedK * 34 - this.hairLag * 110 + surge +
-                 Math.sin(t * 2.4) * 5;
-    if (fallen) {
-      // hair splays in a fan of 3 masses on the ground behind her head
-      for (let i = 0; i < 3; i++) {
-        const tipX = q.head.x - 118 - i * 30;
-        const tipY = -12 - i * 22;
-        drawMass(g, [
-          { x: q.head.x - 26, y: q.head.y - 30 + i * 16 },
-          { x: (q.head.x + tipX) / 2 - 8, y: tipY - 22 },
-          { x: tipX, y: tipY },
-          { x: tipX + 26, y: tipY + 13 },
-          { x: (q.head.x + tipX) / 2 + 6, y: tipY + 16 },
-          { x: q.head.x - 18, y: q.head.y + 8 + i * 10 },
-        ], i % 2 ? HAIR.dark : HAIR.base, { inkW: 4.4, cx: q.head.x - 60 });
-      }
-    } else {
-      const crown = { x: q.head.x - 14, y: q.head.y - 52 };
-      const nape = { x: q.head.x - 40, y: q.head.y + 34 };
-      const hipBack = { x: q.pelvis.x - 26 + sway, y: q.pelvis.y - 34 };
-      const curtain = [
-        crown,
-        { x: q.head.x - 46, y: q.head.y - 30 },
-        { x: q.head.x - 56 + sway * 0.25, y: q.head.y + 52 },
-        { x: q.chest.x - 48 + sway * 0.6, y: (q.chest.y + q.pelvis.y) / 2 },
-        { x: hipBack.x - 8, y: hipBack.y - 38 },
-        { x: hipBack.x - 2, y: hipBack.y + 22 },          // lobe 1 soft point
-        { x: hipBack.x + 24, y: hipBack.y - 6 },          // notch
-        { x: hipBack.x + 44, y: hipBack.y + 30 },         // lobe 2 longest
-        { x: hipBack.x + 66, y: hipBack.y - 10 },         // notch
-        { x: q.pelvis.x - 6 + sway * 0.8, y: q.pelvis.y + 2 },
-        { x: q.chest.x - 30 + sway * 0.4, y: (q.chest.y + q.pelvis.y) / 2 + 6 },
-        nape,
-        { x: q.head.x - 30, y: q.head.y - 34 },
-      ];
-      drawMass(g, curtain, HAIR.base, { inkW: 5, cx: q.head.x - 24,
-        shadow: [
-          { x: q.head.x - 46, y: q.head.y - 30 },
-          { x: q.head.x - 56 + sway * 0.25, y: q.head.y + 52 },
-          { x: q.chest.x - 50 + sway * 0.6, y: (q.chest.y + q.pelvis.y) / 2 },
-          { x: hipBack.x - 10, y: hipBack.y - 36 },
-          { x: hipBack.x + 16, y: hipBack.y - 16 },
-          { x: q.chest.x - 44 + sway * 0.5, y: (q.chest.y + q.pelvis.y) / 2 },
-          { x: q.head.x - 34, y: q.head.y + 20 },
-        ], shadowAlpha: 0.5 });
-      // single highlight arc band (no parallel stripes)
-      inkChain(g, [
-        { x: q.head.x - 34, y: q.head.y - 38 },
-        { x: q.head.x - 44 + sway * 0.3, y: q.head.y + 40 },
-        { x: q.chest.x - 46 + sway * 0.6, y: (q.chest.y + q.pelvis.y) / 2 },
-        { x: hipBack.x + 4, y: hipBack.y - 22 },
-      ], 7, 4, 0.42, 0xa9746a);
-    }
+    this.gHair.clear();
+    drawHairMass(this.gHair, q, state, t, speedK, this.hairLag, input.phaseTime);
+    if (fallen) drawFarArm();
 
     // ---- near leg ----
     this.gNearLeg.clear();
     drawLimb(this.gNearLeg, legStations(q.hipN, q.kneeN, q.ankN, 1), SKIN, { inkW: 5.4 });
     drawFoot(this.gNearLeg, q.ankN, q.footN, SKIN, 1);
 
-    // ---- dress draped over torso mass ----
-    const gd = this.gDress;
-    gd.clear();
-    // spine axis pelvis->neck; front perpendicular
-    const axis = { x: q.neck.x - q.pelvis.x, y: q.neck.y - q.pelvis.y };
-    const am = Math.hypot(axis.x, axis.y) || 1;
-    const perp = { x: -axis.y / am, y: axis.x / am }; // front side (+x upright)
-    const at = (center, frontW, backW) => ({
-      front: { x: center.x + perp.x * frontW, y: center.y + perp.y * frontW },
-      back: { x: center.x - perp.x * backW, y: center.y - perp.y * backW },
-    });
-    const waistC = lp(q.pelvis, q.chest, 0.42);
-    const bustC = lp(q.chest, q.neck, 0.28);
-    const shoulderC = lp(q.chest, q.neck, 0.72);
-    const hip = at(q.pelvis, 50, 54);
-    const waist = at(waistC, 32, 34);
-    const bust = at(bustC, 48, 42);
-    const shoulder = at(shoulderC, 40, 42);
-    // hem with cloth wave + lag (secondary motion)
-    const hemDip = [11, -8, 14, -10, 8]; // unequal lobe heights, never an arc
-    const hem = q.hem.map((p, i) => ({
-      x: q.pelvis.x + (p.x - q.pelvis.x) * 0.88 -
-         q.skirtLag * (0.25 + 0.75 * Math.abs(i - 2) / 2) * 0.55,
-      y: p.y + hemDip[i] + Math.sin(t * (state === "run" ? 13 : 3.2) + i * 1.7) *
-         (state === "run" ? 6 : 2.5),
-    }));
-    // occlusion shadow cast by skirt onto thighs
-    gd.fillStyle(0x6b4a34, 0.2);
-    gd.fillPoints(catmull([
-      ...hem, ...hem.slice().reverse().map((p) => ({ x: p.x, y: p.y + 30 })),
-    ], true, 4), true);
-    // skirt back/front edges pause inward below the hip (no straight cone)
-    const skirtBackMid = {
-      x: (hip.back.x + hem[0].x) / 2 + 20, y: (hip.back.y + hem[0].y) / 2,
-    };
-    const skirtFrontMid = {
-      x: (hip.front.x + hem[4].x) / 2 - 17, y: (hip.front.y + hem[4].y) / 2,
-    };
-    // torso contour landmarks: shoulder-blade bump + lumbar curve at back,
-    // soft bust step + under-bust inset at front (dress drapes this mass)
-    const blade = { x: bust.back.x - perp.x * 7, y: bust.back.y + 4 };
-    const lumbar = { x: waist.back.x + perp.x * 9, y: waist.back.y + 10 };
-    const bustApex = { x: bustC.x + perp.x * 48, y: bustC.y + 12 };
-    const underBust = { x: waistC.x + perp.x * 43, y: waistC.y - 34 };
-    const dressPts = [
-      shoulder.back, blade, lumbar, hip.back, skirtBackMid,
-      ...hem, skirtFrontMid, hip.front, waist.front, underBust, bustApex,
-      shoulder.front,
-      lp(shoulder.front, shoulder.back, 0.32), lp(shoulder.back, shoulder.front, 0.3),
-    ];
-    // shadow only: narrow back-edge band + under-bust + under-sash (warm)
-    const shadowPts = [
-      shoulder.back, blade, lumbar, hip.back, skirtBackMid, hem[0],
-      { x: hem[0].x + 30, y: hem[0].y - 10 },
-      { x: hip.back.x + 17, y: hip.back.y },
-      { x: waist.back.x + 16, y: waist.back.y },
-      { x: bust.back.x + 15, y: bust.back.y },
-    ];
-    drawMass(gd, dressPts, DRESS.base, { inkW: 5.4, cx: q.pelvis.x,
-      shadow: shadowPts, shadowAlpha: 0.16 });
-    gd.fillStyle(DRESS.shadow, 0.6);
-    gd.fillPoints(catmull([
-      underBust, { x: bustApex.x - 6, y: bustApex.y + 16 },
-      { x: waist.front.x + 4, y: waist.front.y - 20 },
-      { x: waistC.x + 6, y: waistC.y - 26 },
-    ], true, 4), true);
-    // underside only on the front hem lobes, warm and thin
-    gd.fillStyle(DRESS.deep, 0.42);
-    gd.fillPoints(catmull([
-      hem[2], hem[3], hem[4],
-      { x: hem[4].x, y: hem[4].y - 14 }, { x: hem[3].x, y: hem[3].y - 15 },
-      { x: hem[2].x, y: hem[2].y - 13 },
-    ], true, 4), true);
-    if (state === "hit") {
-      gd.fillStyle(DRESS.shadow, 0.65);
-      gd.fillPoints(catmull([
-        hem[1], hem[2], hem[3],
-        { x: hem[3].x - 22, y: hem[3].y - 34 },
-        { x: waistC.x, y: waistC.y + 16 },
-        { x: hem[1].x + 18, y: hem[1].y - 26 },
-      ], true, 4), true);
-    }
-    // fold-lobe separation curves from hip to hem notches
-    for (const i of [1, 3]) {
-      const top = lp(waist.back, waist.front, 0.2 + i * 0.16);
-      inkChain(gd, [{ x: top.x, y: top.y + 26 },
-                    { x: (top.x + hem[i].x) / 2 + 8, y: (top.y + hem[i].y) / 2 },
-                    { x: hem[i].x, y: hem[i].y - 6 }], 3.6, 2.6, 0.5, DRESS.deep);
-    }
-    // cloth folds: waist -> hem, curved, shadow+highlight pairs, fading out
-    for (let i = 0; i < 5; i++) {
-      const top = lp(waist.back, waist.front, 0.14 + i * 0.18);
-      top.y += 12;
-      const end = { x: hem[i].x + (i - 2) * 4, y: hem[i].y - 20 };
-      const midF = { x: (top.x + end.x) / 2 + 12 - i * 3, y: (top.y + end.y) / 2 };
-      inkChain(gd, [top, midF, end], 4.2, 2.2, 0.3, DRESS.shadow);
-      inkChain(gd, [{ x: top.x + 9, y: top.y }, { x: midF.x + 9, y: midF.y },
-                    { x: end.x + 9, y: end.y }], 2.6, 1.6, 0.45, DRESS.hi);
-    }
-    // neck + neckline skin scoop + straps
-    drawMass(gd, [
-      { x: q.neck.x - 15, y: q.neck.y - 26 }, { x: q.neck.x + 15, y: q.neck.y - 26 },
-      { x: q.neck.x + 17, y: q.neck.y + 16 }, { x: q.neck.x - 16, y: q.neck.y + 16 },
-    ], SKIN.base, { ink: false,
-      shadow: [{ x: q.neck.x - 15, y: q.neck.y - 26 }, { x: q.neck.x - 2, y: q.neck.y - 26 },
-               { x: q.neck.x - 3, y: q.neck.y + 14 }, { x: q.neck.x - 16, y: q.neck.y + 14 }],
-      shadowAlpha: 0.55 });
-    const scoopL = lp(shoulder.back, shoulder.front, 0.3);
-    const scoopR = lp(shoulder.back, shoulder.front, 0.7);
-    const scoopMid = { x: (scoopL.x + scoopR.x) / 2, y: (scoopL.y + scoopR.y) / 2 + 20 };
-    gd.fillStyle(SKIN.base, 1);
-    gd.fillPoints(catmull([scoopL, scoopR, scoopMid], true, 5), true);
-    inkChain(gd, [scoopL, scoopMid, scoopR], 4, 4, 0.8);
-    inkChain(gd, [{ x: shoulder.back.x + 6, y: shoulder.back.y - 4 },
-                  { x: scoopL.x, y: scoopL.y }], 11, 11, 1, DRESS.base);
-    inkChain(gd, [{ x: shoulder.front.x - 6, y: shoulder.front.y - 4 },
-                  { x: scoopR.x, y: scoopR.y }], 11, 11, 1, DRESS.base);
-    // sash wrapping the waist pinch + knot + flutter tails
-    const sashTopB = { x: waist.back.x, y: waist.back.y - 15 };
-    const sashTopF = { x: waist.front.x, y: waist.front.y - 13 };
-    const sashBotF = { x: waist.front.x + 2, y: waist.front.y + 17 };
-    const sashBotB = { x: waist.back.x - 2, y: waist.back.y + 19 };
-    const sashMidT = { x: (sashTopB.x + sashTopF.x) / 2, y: (sashTopB.y + sashTopF.y) / 2 + 11 };
-    const sashMidB = { x: (sashBotB.x + sashBotF.x) / 2, y: (sashBotB.y + sashBotF.y) / 2 + 11 };
-    drawMass(gd, [sashTopB, sashMidT, sashTopF, sashBotF, sashMidB, sashBotB],
-             SASH.base, { inkW: 4.2, cx: waistC.x,
-               hi: [sashTopB, sashMidT, sashTopF,
-                    { x: sashTopF.x, y: sashTopF.y + 10 },
-                    { x: sashMidT.x, y: sashMidT.y + 10 },
-                    { x: sashTopB.x, y: sashTopB.y + 10 }], hiAlpha: 0.8 });
-    const knot = { x: waist.front.x + 4, y: waist.front.y + 2 };
-    const tail1 = { x: knot.x + 14 - q.skirtLag * 0.55, y: knot.y + 52 + Math.sin(t * 9) * 7 };
-    const tail2 = { x: knot.x + 34 - q.skirtLag * 0.75, y: knot.y + 38 + Math.cos(t * 8) * 7 };
-    drawMass(gd, [knot, tail1, { x: tail1.x - 16, y: tail1.y - 10 }], SASH.deep,
-             { inkW: 3.6, cx: knot.x });
-    drawMass(gd, [knot, tail2, { x: tail2.x - 6, y: tail2.y - 17 }], SASH.base,
-             { inkW: 3.6, cx: knot.x });
-    gd.fillStyle(SASH.deep, 1); gd.fillCircle(knot.x, knot.y, 11);
-    gd.lineStyle(3.4, INK, 0.85); gd.strokeCircle(knot.x, knot.y, 11);
+    this.gDress.clear();
+    drawDress(this.gDress, q, state, t);
 
     // ---- head ----
     this.gHead.clear();

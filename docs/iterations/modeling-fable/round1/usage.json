@@ -1,0 +1,62 @@
+{
+  "model": "claude-fable-5-2",
+  "attempts": [
+    {
+      "attempt": 0,
+      "status": 0,
+      "stop": null,
+      "seconds": 272,
+      "usage_raw": null,
+      "input": 0,
+      "output": 0,
+      "thinking": null,
+      "cached": 0,
+      "cost_usd": 0,
+      "error": "RemoteDisconnected after ~272s, non-streaming; usage unknown, may have consumed credit; retrying with streaming + changed settings",
+      "reply_chars": 0
+    },
+    {
+      "attempt": 1,
+      "status": 200,
+      "stop": "max_tokens",
+      "seconds": 288.8,
+      "usage_raw": {
+        "input_tokens": 30116,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        },
+        "output_tokens": 24000,
+        "service_tier": "standard",
+        "inference_geo": "global",
+        "speed": "standard",
+        "output_tokens_details": {
+          "thinking_tokens": 24000
+        }
+      },
+      "input": 30116,
+      "output": 24000,
+      "thinking": 24000,
+      "cached": 0,
+      "cost_usd": 1.2009,
+      "error": null,
+      "reply_chars": 0
+    },
+    {
+      "attempt": 2,
+      "status": 0,
+      "stop": null,
+      "seconds": null,
+      "usage_raw": null,
+      "input": 0,
+      "output": 0,
+      "thinking": null,
+      "cached": 0,
+      "cost_usd": 0,
+      "error": "killed by me after attempt1 thinking ate all 24000 tokens; attempt2 (medium effort) would cost more; usage unknown, may have consumed some credit",
+      "reply_chars": 0
+    }
+  ]
+}

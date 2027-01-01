@@ -49,8 +49,8 @@ class Sheet extends Phaser.Scene {
       g.fillEllipse(cx, groundY + 7, label.startsWith("HIT") ? 330 : 190, 26);
       this.add.text(colW * (i % 4) + 24, rowH * Math.floor(i / 4) + 20, label,
         { fontFamily: "Arial", fontSize: "25px", fontStyle: "bold", color: "#5a4a34" });
-      const rig = new XiaobaiRig(this, label.startsWith("HIT") ? cx + 95 : cx, label.startsWith("HIT") ? groundY - 58 : groundY);
-      rig.root.setScale(1.6);
+      const rig = new XiaobaiRig(this, label.startsWith("HIT") ? cx + 34 : cx, groundY);
+      rig.root.setScale(label.startsWith("HIT") ? 1.12 : 1.6);
       rig.root.setDepth(5);
       this.rigs.push([rig, input]);
     });

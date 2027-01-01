@@ -363,14 +363,15 @@ class GameScene extends Phaser.Scene {
     this.playerShadow.setScale(state === "hit" ? 2.3 : 1.55, 1.25);
     this.playerShadow.setAlpha(state === "win" ? 0.75 : 1);
 
-    // Dizzy stars + bump once she is down.
+    // Dizzy stars + bump once she is down. Fall head centre is design
+    // (-236,-58) x rig SCALE 0.46 = (-109,-27) game px from player origin.
     if (g.phase === "hit" && g.phaseTime > 0.55) {
-      const hx = p.x - 238, hy = level.world.groundY - 52;
-      this.bump.setVisible(true).setPosition(hx + 8, hy - 26).setScale(0.9);
+      const hx = p.x - 109, hy = level.world.groundY - 27;
+      this.bump.setVisible(true).setPosition(hx + 10, hy - 30).setScale(0.9);
       this.stars.forEach((s, i) => {
         const a = this.time_ * 3.4 + i * (Math.PI * 2 / 3);
         s.setVisible(true)
-         .setPosition(hx + Math.cos(a) * 52, hy - 34 + Math.sin(a) * 15)
+         .setPosition(hx + Math.cos(a) * 52, hy - 38 + Math.sin(a) * 15)
          .setRotation(a);
       });
     }
