@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Xiaobai</title>
+<meta name="description" content="Xiaobai — run!">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Xiaobai</h1>
+    <div class="head-right">
+      <span id="try" aria-label="Try"></span>
+      <button id="btn-sound" class="icon-btn" aria-label="Sound">🔊</button>
+    </div>
+  </header>
+
+  <main id="stage">
+    <div id="frame">
+      <canvas id="game"></canvas>
+      <div id="overlay">
+        <div id="card">
+          <div id="card-emoji" aria-hidden="true">🍺</div>
+          <h2 id="card-title">Run!</h2>
+          <p id="card-hint">Hold&nbsp;▶</p>
+          <button id="card-btn">Start</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <nav id="controls" aria-label="Move">
+    <button id="btn-left" class="hold-btn" aria-label="Left">◀</button>
+    <div id="mid-hint" aria-hidden="true">◀&nbsp;hold&nbsp;▶</div>
+    <button id="btn-right" class="hold-btn" aria-label="Right">▶</button>
+  </nav>
+</div>
+<script type="module" src="js/game.js"></script>
+</body>
+</html>
