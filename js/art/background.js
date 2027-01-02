@@ -1,7 +1,9 @@
 // Painterly street background, painted once to an offscreen canvas and used
 // as a Phaser texture. Anti-geometric technique: every shape is jittered,
 // brush-stroked, multi-toned and grained — no clean vector primitives.
-// Coordinates are world units (1280x720); canvas is painted at 1.25x.
+// Coordinates are world units (level.world.w x 720; 3200 for the 3x road);
+// canvas is painted at 1.25x. Landmarks (trees/stall/cafe) come from level
+// data so the street extends coherently without tiling repetition.
 
 import { mulberry32 } from "../logic.js";
 
@@ -9,8 +11,9 @@ const INK = "rgba(43,26,18,0.85)";
 
 export function paintBackground(level) {
   const S = 1.25;
+  const W = level.world.w;
   const cv = document.createElement("canvas");
-  cv.width = 1280 * S; cv.height = 720 * S;
+  cv.width = W * S; cv.height = 720 * S;
   const c = cv.getContext("2d");
   c.scale(S, S);
   const rng = mulberry32(20270101);
@@ -60,14 +63,14 @@ export function paintBackground(level) {
   sky.addColorStop(0, level.theme.sky[0]);
   sky.addColorStop(0.55, level.theme.sky[1]);
   sky.addColorStop(1, level.theme.sky[2]);
-  c.fillStyle = sky; c.fillRect(0, 0, 1280, 720);
-  const sun = c.createRadialGradient(1120, 78, 8, 1120, 78, 190);
+  c.fillStyle = sky; c.fillRect(0, 0, W, 720);
+  const sun = c.createRadialGradient(W - 160, 78, 8, W - 160, 78, 190);
   sun.addColorStop(0, "rgba(255,240,200,0.95)");
   sun.addColorStop(0.25, "rgba(255,205,130,0.55)");
   sun.addColorStop(1, "rgba(255,180,110,0)");
-  c.fillStyle = sun; c.fillRect(880, 0, 400, 300);
-  blob(1120, 76, 40, "#fff3cf", 0.95);
-  for (const [cx, cy, s] of [[180, 62, 1], [520, 44, 0.8], [840, 70, 0.9], [330, 96, 0.6]]) {
+  c.fillStyle = sun; c.fillRect(W - 400, 0, 400, 300);
+  blob(W - 160, 76, 40, "#fff3cf", 0.95);
+  for (const [cx, cy, s] of [[180, 62, 1], [520, 44, 0.8], [840, 70, 0.9], [330, 96, 0.6], [1240, 56, 0.85], [1620, 78, 0.65], [1980, 48, 0.95], [2360, 84, 0.7], [2720, 58, 0.8], [2980, 92, 0.6]]) {
     for (let i = 0; i < 7; i++)
       blob(cx + R(-58, 58) * s, cy + R(-10, 12) * s, R(20, 38) * s,
            i % 3 ? "rgba(255,244,224,0.92)" : "rgba(246,196,168,0.85)");
@@ -75,38 +78,43 @@ export function paintBackground(level) {
   }
   // distant roofs + water tower + antennas + wires + birds
   c.fillStyle = "#8a5a63";
-  jitterPoly([[0, 132], [240, 132], [240, 108], [60, 108], [60, 96], [0, 96]]); c.fill();
-  jitterPoly([[430, 132], [820, 132], [820, 104], [430, 104]]); c.fill();
-  jitterPoly([[960, 132], [1280, 132], [1280, 112], [960, 112]]); c.fill();
+  for (let rx = -40; rx < W; rx += 430) {
+    const rw = R(300, 410), ry = R(96, 116);
+    jitterPoly([[rx, 132], [rx + rw, 132], [rx + rw, ry], [rx + 60, ry], [rx + 60, ry - 12], [rx, ry - 12]]); c.fill();
+  }
   c.fillStyle = "#6e4550";
-  jitterPoly([[648, 104], [656, 58], [692, 58], [700, 104]]); c.fill();
-  jitterPoly([[642, 60], [674, 34], [706, 60]]); c.fill();
-  inkLine([[656, 104], [650, 132]], 4); inkLine([[692, 104], [698, 132]], 4);
-  for (const ax of [150, 380, 1010, 1200]) {
+  for (const tx of [674, 2240]) {
+    jitterPoly([[tx - 26, 104], [tx - 18, 58], [tx + 18, 58], [tx + 26, 104]]); c.fill();
+    jitterPoly([[tx - 32, 60], [tx, 34], [tx + 32, 60]]); c.fill();
+    inkLine([[tx - 18, 104], [tx - 24, 132]], 4); inkLine([[tx + 18, 104], [tx + 24, 132]], 4);
+  }
+  for (const ax of [150, 380, 1010, 1420, 1830, 2560, 2920, 3100]) {
     inkLine([[ax, 112], [ax, 58]], 3);
     inkLine([[ax - 20, 72], [ax + 20, 72]], 2.4);
     inkLine([[ax - 14, 86], [ax + 14, 86]], 2.4);
   }
   c.strokeStyle = "rgba(43,26,18,0.55)"; c.lineWidth = 2;
   for (const [y0, sag] of [[66, 26], [86, 34]]) {
-    c.beginPath(); c.moveTo(0, y0);
-    c.quadraticCurveTo(640, y0 + sag * 2, 1280, y0 - 8); c.stroke();
+    for (let wx = 0; wx < W; wx += 640) {
+      c.beginPath(); c.moveTo(wx, y0);
+      c.quadraticCurveTo(wx + 320, y0 + sag * 2, wx + 640, y0 - 8); c.stroke();
+    }
   }
-  for (let i = 0; i < 6; i++) {
-    const bx = R(120, 1160), by = R(40, 110), s = R(5, 9);
+  for (let i = 0; i < 14; i++) {
+    const bx = R(120, W - 120), by = R(40, 110), s = R(5, 9);
     inkLine([[bx - s, by], [bx, by - s * 0.55], [bx + s, by]], 2.2, 0.7);
   }
 
   // ---- main brick wall ----
   const wallGrad = c.createLinearGradient(0, 118, 0, 612);
   wallGrad.addColorStop(0, "#b06a4c"); wallGrad.addColorStop(1, "#8c4c36");
-  c.fillStyle = wallGrad; c.fillRect(0, 118, 1280, 494);
-  c.fillStyle = "rgba(255,190,130,0.16)"; c.fillRect(1010, 118, 270, 494); // sun side
+  c.fillStyle = wallGrad; c.fillRect(0, 118, W, 494);
+  c.fillStyle = "rgba(255,190,130,0.16)"; c.fillRect(W - 270, 118, 270, 494); // sun side
   c.fillStyle = "rgba(70,40,60,0.18)"; c.fillRect(0, 118, 250, 494);      // shade side
   const brickTones = ["#a85b43", "#b46a4a", "#9c5138", "#bc7552", "#93503c", "#aa6248"];
   for (let y = 126; y < 606; y += 21) {
     const off = ((y / 21) | 0) % 2 ? 34 : 0;
-    for (let x = -40 + off; x < 1280; x += 68) {
+    for (let x = -40 + off; x < W; x += 68) {
       c.fillStyle = pick(brickTones);
       c.globalAlpha = R(0.5, 0.95);
       const bx = x + R(-2, 2), by = y + R(-1.5, 1.5);
@@ -118,24 +126,24 @@ export function paintBackground(level) {
   }
   c.globalAlpha = 1;
   // grime streaks + cracks
-  for (let i = 0; i < 46; i++) {
-    const x = R(10, 1270);
+  for (let i = 0; i < 110; i++) {
+    const x = R(10, W - 10);
     brush(x, R(130, 300), x + R(-8, 8), R(380, 610), R(3, 9), "#5e3428", R(0.08, 0.22));
   }
-  for (let i = 0; i < 12; i++) {
-    let x = R(30, 1250), y = R(150, 420);
+  for (let i = 0; i < 28; i++) {
+    let x = R(30, W - 30), y = R(150, 420);
     const pts = [[x, y]];
     for (let k = 0; k < 5; k++) { x += R(-16, 16); y += R(14, 34); pts.push([x, y]); }
     inkLine(pts, 1.8, 0.4);
   }
   // cornice
-  c.fillStyle = "#7c4634"; c.fillRect(0, 118, 1280, 14);
-  c.fillStyle = "#c98a5e"; c.fillRect(0, 118, 1280, 4);
-  for (let x = 8; x < 1280; x += 42) { c.fillStyle = "#8c5138"; c.fillRect(x, 132, 22, 9); }
+  c.fillStyle = "#7c4634"; c.fillRect(0, 118, W, 14);
+  c.fillStyle = "#c98a5e"; c.fillRect(0, 118, W, 4);
+  for (let x = 8; x < W; x += 42) { c.fillStyle = "#8c5138"; c.fillRect(x, 132, 22, 9); }
 
-  c.fillStyle = "rgba(96,54,44,0.2)"; c.fillRect(0, 118, 1280, 494);
+  c.fillStyle = "rgba(96,54,44,0.2)"; c.fillRect(0, 118, W, 494);
 
-  c.fillStyle = "rgba(70,40,48,0.16)"; c.fillRect(0, 340, 1280, 272);
+  c.fillStyle = "rgba(70,40,48,0.16)"; c.fillRect(0, 340, W, 272);
 
   // ---- windows ----
   function window_(x, y, w, h, opts = {}) {
@@ -187,17 +195,28 @@ export function paintBackground(level) {
         blob(x + 20 + R(-17, 17), y + h - 24 + R(-9, 6), R(7, 13), pick(["#4d8a4a", "#5fa055", "#3c7340"]));
     }
   }
-  window_(52, 158, 86, 128, { plant: true });
-  window_(168, 158, 86, 128, { cat: true });
-  window_(352, 152, 92, 132, { warm: true });
-  window_(486, 152, 92, 132, { crack: true });
-  window_(712, 152, 92, 132, {});
-  window_(846, 152, 92, 132, { warm: true, plant: true });
-  window_(1086, 158, 80, 122, { warm: true });
-  window_(1186, 158, 72, 122, {});
-  window_(52, 330, 80, 104, {});
-  window_(352, 336, 92, 126, { plant: true });
-  window_(846, 336, 92, 126, { crack: true });
+  // Window grid across the whole street, skipping door/cafe/balconies/
+  // tree canopies/stall so landmarks stay readable. Deterministic variety.
+  {
+    const skip = (x, y) => {
+      if (x > W - 300) return true; // cafe
+      if (y > 300 && x < 280) return true; // home door
+      if (y < 300 && level.throwers.some((t) => Math.abs(x + 43 - t.x) < 165)) return true;
+      if (level.landmarks.trees.some((tx) => Math.abs(x + 43 - tx) < 185)) return true;
+      if (y > 300 && Math.abs(x + 43 - level.landmarks.stallX) < 150) return true;
+      return false;
+    };
+    let wi = 0;
+    for (let x = 52; x < W - 110; x += 118, wi++) {
+      if (!skip(x, 158))
+        window_(x, 158, 86, 128, {
+          warm: wi % 3 === 1, plant: wi % 4 === 0,
+          cat: x === 168, crack: wi % 5 === 3,
+        });
+      if (wi % 2 === 0 && !skip(x, 336))
+        window_(x, 336, 86, 118, { warm: wi % 4 === 2, plant: wi % 6 === 0, crack: wi % 7 === 5 });
+    }
+  }
 
   // ---- balconies / fire escapes (bottle sources) ----
   function balcony(cx) {
@@ -237,7 +256,7 @@ export function paintBackground(level) {
     c.fillStyle = "#7d8aa0"; c.fill();
     c.fillStyle = INK; c.beginPath(); c.arc(px + 12, py - 9, 1.7, 0, 7); c.fill();
   }
-  balcony(430); balcony(880);
+  for (const t of level.throwers) balcony(t.x);
 
   // laundry line
   c.strokeStyle = "rgba(43,26,18,0.6)"; c.lineWidth = 2.2;
@@ -246,6 +265,14 @@ export function paintBackground(level) {
   [318, 386, 456, 522].forEach((x, i) => {
     const y = 310 + Math.sin((x - 272) / 314 * Math.PI) * 13;
     c.fillStyle = cloth[i];
+    jitterPoly([[x, y], [x + 44, y + 2], [x + 40, y + 52], [x + 22, y + 44], [x + 4, y + 54]], 2.4); c.fill();
+    brush(x + 10, y + 6, x + 12, y + 46, 4, "rgba(0,0,0,0.18)", 0.5);
+  });
+
+  c.beginPath(); c.moveTo(2140, 296); c.quadraticCurveTo(2300, 326, 2456, 298); c.stroke();
+  [2186, 2254, 2324].forEach((x, i) => {
+    const y = 306 + Math.sin((x - 2140) / 316 * Math.PI) * 12;
+    c.fillStyle = cloth[(i + 1) % cloth.length];
     jitterPoly([[x, y], [x + 44, y + 2], [x + 40, y + 52], [x + 22, y + 44], [x + 4, y + 54]], 2.4); c.fill();
     brush(x + 10, y + 6, x + 12, y + 46, 4, "rgba(0,0,0,0.18)", 0.5);
   });
@@ -302,7 +329,8 @@ export function paintBackground(level) {
       blob(px + 19 + R(-18, 18), 566 + R(-12, 6), R(7, 13), pick(["#4d8a4a", "#67a85c", "#e4573d", "#f4c95d"]));
   }
 
-  // ---- cafe (right safe / goal) ----
+  // ---- cafe (right safe / goal, authored at 1280-wide coords) ----
+  c.save(); c.translate(W - 1280, 0);
   c.fillStyle = "rgba(255,190,120,0.20)"; c.fillRect(1028, 318, 252, 294);
   awning(1032, 1276, 318, ["#e4573d", "#fdf3e2"]);
   c.fillStyle = "#4a2e24";
@@ -340,8 +368,55 @@ export function paintBackground(level) {
   jitterPoly([[1024, 348], [1046, 348], [1044, 364], [1026, 364]], 1.4); c.fill();
   brush(1046, 352, 1054, 356, 3.4, "#e4573d", 0.95);
   brush(1028, 342, 1042, 338, 3, "#b7a894", 0.9);
+  c.restore();
 
-  // ---- tree (mid safe) ----
+  // ---- market stall (mid safe / checkpoint) ----
+  {
+    const sx = level.landmarks.stallX;
+    c.fillStyle = "rgba(60,44,40,0.26)";
+    c.beginPath(); c.ellipse(sx, 614, 118, 12, 0, 0, 7); c.fill();
+    // posts + counter
+    inkLine([[sx - 102, 612], [sx - 96, 392]], 7, 0.9);
+    inkLine([[sx + 102, 612], [sx + 96, 392]], 7, 0.9);
+    const counterG = c.createLinearGradient(sx - 104, 0, sx + 104, 0);
+    counterG.addColorStop(0, "#7a4a34"); counterG.addColorStop(0.5, "#9c6544"); counterG.addColorStop(1, "#6e4030");
+    c.fillStyle = counterG;
+    jitterPoly([[sx - 104, 512], [sx + 104, 512], [sx + 96, 612], [sx - 96, 612]], 2); c.fill();
+    for (let i = 0; i < 6; i++)
+      brush(sx - 84 + i * 34, 522, sx - 86 + i * 34, 604, 3.4, "rgba(50,28,18,0.45)", 0.7);
+    c.fillStyle = "#b9835a"; c.fillRect(sx - 110, 500, 220, 14);
+    c.fillStyle = "#d8a878"; c.fillRect(sx - 110, 500, 220, 4);
+    // fruit crates on the counter
+    const fruits = ["#f08c2e", "#e4573d", "#a8c256", "#f4c95d"];
+    [-72, -24, 26, 72].forEach((dx, ci) => {
+      c.fillStyle = "#8a6238";
+      jitterPoly([[sx + dx - 22, 468], [sx + dx + 22, 468], [sx + dx + 18, 500], [sx + dx - 18, 500]], 1.6); c.fill();
+      inkLine([[sx + dx - 20, 484], [sx + dx + 20, 484]], 2.6, 0.7);
+      for (let i = 0; i < 7; i++)
+        blob(sx + dx + R(-15, 15), 462 + R(-7, 4), R(7, 10), fruits[(ci + i) % 4]);
+    });
+    // hanging scale + lamp
+    inkLine([[sx + 58, 398], [sx + 58, 436]], 2.6, 0.8);
+    c.beginPath(); c.ellipse(sx + 58, 444, 20, 7, 0, 0, 7);
+    c.fillStyle = "#c9a13c"; c.fill();
+    c.strokeStyle = INK; c.lineWidth = 2.4; c.globalAlpha = 0.8; c.stroke(); c.globalAlpha = 1;
+    inkLine([[sx - 58, 398], [sx - 58, 424]], 3, 0.8);
+    blob(sx - 58, 436, 12, "#ffd98f"); blob(sx - 58, 436, 21, "rgba(255,205,120,0.3)");
+    // sacks + barrel beside the stall
+    for (const [dx, col] of [[-132, "#c9b896"], [-116, "#b3a078"]]) {
+      blob(sx + dx, 584, 24, col, 1.05);
+      brush(sx + dx - 12, 566, sx + dx + 12, 562, 4, "rgba(90,70,44,0.6)", 0.8);
+    }
+    c.fillStyle = "#7d5740";
+    jitterPoly([[sx + 116, 540], [sx + 152, 540], [sx + 148, 612], [sx + 120, 612]], 2); c.fill();
+    inkLine([[sx + 117, 562], [sx + 151, 562]], 4, 0.8);
+    inkLine([[sx + 118, 590], [sx + 150, 590]], 4, 0.8);
+    awning(sx - 118, sx + 118, 356, ["#2e7d46", "#fdf3e2"]);
+  }
+
+  // ---- trees (safe spots, authored around x=640) ----
+  function tree(cx) {
+  c.save(); c.translate(cx - 640, 0);
   c.fillStyle = "rgba(50,70,40,0.30)";
   c.beginPath(); c.ellipse(640, 614, 96, 13, 0, 0, 7); c.fill();
   // trunk: tapered, leaning, bark strokes, roots
@@ -380,6 +455,9 @@ export function paintBackground(level) {
   // dappled light under canopy
   for (let i = 0; i < 26; i++)
     blob(640 + R(-86, 86), 606 + R(-4, 8), R(6, 17), "rgba(255,226,160,0.30)", 0.32);
+  c.restore();
+  }
+  for (const tx of level.landmarks.trees) tree(tx);
 
   // ---- graffiti + posters ----
   function graffiti(x, y, colors) {
@@ -404,7 +482,9 @@ export function paintBackground(level) {
     c.stroke();
   }
   graffiti(288, 478, ["#46665f", "#93764a", "#85555f", "#46665f"]);
-  graffiti(726, 486, ["#524870", "#46665f", "#93764a"]);
+  graffiti(1086, 486, ["#85555f", "#46665f", "#93764a"]);
+  graffiti(1846, 478, ["#524870", "#46665f", "#93764a", "#85555f"]);
+  graffiti(2526, 486, ["#93764a", "#524870", "#46665f"]);
   function poster(x, y, rot) {
     c.save(); c.translate(x, y); c.rotate(rot);
     c.fillStyle = "#f2e7d2";
@@ -414,7 +494,7 @@ export function paintBackground(level) {
     for (let i = 0; i < 4; i++) brush(-22, 10 + i * 10, R(6, 24), 10 + i * 10, 4, "#8a7a68", 0.85);
     c.restore();
   }
-  poster(982, 452, 0.05); poster(292, 392, -0.07);
+  poster(292, 392, -0.07); poster(1482, 452, 0.05); poster(2262, 444, -0.05); poster(2762, 452, 0.06);
 
   // ---- street props: bins, boxes, fallen bottles, puddles ----
   function bin(x) {
@@ -431,7 +511,7 @@ export function paintBackground(level) {
     brush(x + 44, 518, x + 56, 504, 5, "#f4c95d", 0.95); // banana peel
     brush(x + 48, 518, x + 40, 502, 5, "#f4c95d", 0.95);
   }
-  bin(262); bin(946);
+  bin(262); bin(1006); bin(1762); bin(2486);
   function boxes(x, y) {
     for (const [dx, dy, w, h] of [[0, 0, 58, 46], [8, -42, 48, 42]]) {
       c.fillStyle = dy ? "#c49a68" : "#b08854";
@@ -441,7 +521,7 @@ export function paintBackground(level) {
       brush(x + dx + w / 2, y + dy, x + dx + w / 2, y + dy + h, 7, "#e3c491", 0.85);
     }
   }
-  boxes(700, 566); boxes(548, 572);
+  boxes(548, 572); boxes(1420, 566); boxes(2196, 572); boxes(2688, 566);
   function fallenBottle(x, y, col, flip) {
     c.save(); c.translate(x, y); c.scale(flip, 1); c.rotate(R(-0.06, 0.06));
     c.fillStyle = col;
@@ -452,26 +532,30 @@ export function paintBackground(level) {
       blob(x + R(-52, 52), y + R(2, 12), R(2.4, 5.4), "rgba(190,230,205,0.75)", 0.5);
   }
   fallenBottle(330, 604, "#2e7d46", 1);
-  fallenBottle(880, 606, "#b06a1e", -1);
   fallenBottle(500, 608, "#2e7d46", -1);
+  fallenBottle(1240, 606, "#b06a1e", -1);
+  fallenBottle(1980, 604, "#2e7d46", 1);
+  fallenBottle(2620, 607, "#b06a1e", 1);
 
   // ---- sidewalk + road (perspective) ----
   const walk = c.createLinearGradient(0, 612, 0, 676);
   walk.addColorStop(0, "#c4b2a2"); walk.addColorStop(1, "#9a8878");
-  c.fillStyle = walk; c.fillRect(0, 612, 1280, 64);
-  for (let x = -60; x < 1400; x += 128) {
+  c.fillStyle = walk; c.fillRect(0, 612, W, 64);
+  for (let x = -60; x < W + 120; x += 128) {
     inkLine([[x, 612], [x - 34, 676]], 3, 0.45);
     brush(x + 8, 620, x + R(50, 104), 622, 3, "rgba(255,244,224,0.5)", 0.6);
   }
-  inkLine([[0, 644], [1280, 644]], 2.6, 0.35);
-  for (let i = 0; i < 70; i++) // cracks, stains, gum spots
-    brush(R(0, 1280), R(616, 670), R(0, 1280), R(616, 674), R(1.6, 3.4),
+  inkLine([[0, 644], [W, 644]], 2.6, 0.35);
+  for (let i = 0; i < 175; i++) // cracks, stains, gum spots
+    brush(R(0, W), R(616, 670), R(0, W), R(616, 674), R(1.6, 3.4),
           pick(["rgba(90,70,58,0.5)", "rgba(70,54,46,0.45)"]), 0.4);
-  // safe-zone ground shadows (porch / tree / cafe)
-  c.fillStyle = "rgba(70,44,54,0.20)"; c.fillRect(0, 612, 252, 64);
-  c.fillStyle = "rgba(255,190,120,0.16)"; c.fillRect(1028, 612, 252, 64);
+  // safe-zone ground shadows (porch / trees / stall / cafe)
+  for (const z of level.safeZones) {
+    c.fillStyle = z.name === "cafe" ? "rgba(255,190,120,0.16)" : "rgba(70,44,54,0.18)";
+    c.fillRect(z.x0, 612, z.x1 - z.x0, 64);
+  }
   // puddles with sky reflection
-  for (const [px, pw] of [[404, 120], [836, 132], [150, 84]]) {
+  for (const [px, pw] of [[404, 120], [150, 84], [1240, 132], [1980, 118], [2620, 126]]) {
     c.beginPath(); c.ellipse(px, 652, pw / 2, 11, 0, 0, 7);
     const pg = c.createLinearGradient(px - pw / 2, 0, px + pw / 2, 0);
     pg.addColorStop(0, "rgba(127,178,201,0.55)");
@@ -480,33 +564,35 @@ export function paintBackground(level) {
     c.fillStyle = pg; c.fill();
     brush(px - pw / 3, 649, px + pw / 4, 648, 2.6, "rgba(255,255,255,0.8)", 0.8);
   }
-  c.fillStyle = "#6e5c52"; c.fillRect(0, 676, 1280, 10); // curb
-  c.fillStyle = "#a08a76"; c.fillRect(0, 676, 1280, 3);
+  c.fillStyle = "#6e5c52"; c.fillRect(0, 676, W, 10); // curb
+  c.fillStyle = "#a08a76"; c.fillRect(0, 676, W, 3);
   const road = c.createLinearGradient(0, 686, 0, 720);
   road.addColorStop(0, "#4c4149"); road.addColorStop(1, "#332a33");
-  c.fillStyle = road; c.fillRect(0, 686, 1280, 34);
-  for (let x = 24; x < 1280; x += 118) {
+  c.fillStyle = road; c.fillRect(0, 686, W, 34);
+  for (let x = 24; x < W; x += 118) {
     c.fillStyle = "rgba(244,201,93,0.85)";
     jitterPoly([[x, 700], [x + 58, 700], [x + 56, 707], [x + 2, 707]], 1.4); c.fill();
   }
-  c.beginPath(); c.ellipse(640, 702, 42, 8, 0, 0, 7);
-  c.fillStyle = "#3d333d"; c.fill();
-  c.strokeStyle = "rgba(200,180,170,0.5)"; c.lineWidth = 2.4; c.stroke();
+  for (const mx of [640, 1660, 2680]) {
+    c.beginPath(); c.ellipse(mx, 702, 42, 8, 0, 0, 7);
+    c.fillStyle = "#3d333d"; c.fill();
+    c.strokeStyle = "rgba(200,180,170,0.5)"; c.lineWidth = 2.4; c.stroke();
+  }
 
-  c.fillStyle = "rgba(122,92,82,0.10)"; c.fillRect(0, 0, 1280, 720);
+  c.fillStyle = "rgba(122,92,82,0.10)"; c.fillRect(0, 0, W, 720);
 
   // ---- warm light, vignette, grain ----
-  const warm = c.createLinearGradient(1280, 0, 0, 720);
+  const warm = c.createLinearGradient(W, 0, 0, 720);
   warm.addColorStop(0, "rgba(255,170,90,0.20)");
   warm.addColorStop(0.55, "rgba(255,170,90,0)");
   warm.addColorStop(1, "rgba(70,40,80,0.16)");
-  c.fillStyle = warm; c.fillRect(0, 0, 1280, 720);
-  const vig = c.createRadialGradient(640, 360, 420, 640, 380, 920);
+  c.fillStyle = warm; c.fillRect(0, 0, W, 720);
+  const vig = c.createRadialGradient(W / 2, 360, 420, W / 2, 380, W * 0.62);
   vig.addColorStop(0, "rgba(0,0,0,0)"); vig.addColorStop(1, "rgba(30,16,24,0.34)");
-  c.fillStyle = vig; c.fillRect(0, 0, 1280, 720);
-  for (let i = 0; i < 5200; i++) {
+  c.fillStyle = vig; c.fillRect(0, 0, W, 720);
+  for (let i = 0; i < 13000; i++) {
     c.fillStyle = rng() < 0.5 ? "rgba(255,246,230,0.05)" : "rgba(30,18,14,0.06)";
-    c.fillRect(R(0, 1280), R(0, 720), R(1, 2.6), R(1, 2.2));
+    c.fillRect(R(0, W), R(0, 720), R(1, 2.6), R(1, 2.2));
   }
   return cv;
 }

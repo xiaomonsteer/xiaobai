@@ -81,6 +81,55 @@ export class SoundBank {
     this.tone(1174, 1568, 0.2, "triangle", 0.1, 0.16);
   }
   whoosh() { this.noise(0.18, 700, 0.13, "bandpass"); }
+  // Poop drop: lower, dopier whistle than a bottle.
+  poopWhistle(id) {
+    if (this.muted || !this.ensure()) return;
+    const c = this.audio.ctx;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = "triangle";
+    o.frequency.setValueAtTime(620, c.currentTime);
+    o.frequency.exponentialRampToValueAtTime(1500, c.currentTime + 0.9);
+    g.gain.setValueAtTime(0.0001, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.05, c.currentTime + 0.3);
+    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.98);
+    o.connect(g).connect(this.audio.master);
+    o.start(); o.stop(c.currentTime + 1.0);
+    this.audio.whistles.set(id, o);
+  }
+  // Comic splat: wet low thud + descending blip. Not gross, just silly.
+  splat(near) {
+    this.noise(0.22, 420, near ? 0.42 : 0.22, "lowpass");
+    this.tone(300, 70, 0.24, "sine", near ? 0.42 : 0.24);
+    this.tone(520, 180, 0.2, "triangle", 0.14, 0.03);
+    this.tone(190, 90, 0.3, "sine", 0.2, 0.08);
+  }
+  // Airship engine putter: looped putt-putt, gain by proximity (0..1).
+  // Call every frame with level; 0 (or mute) silences it.
+  airship(level) {
+    if (this.muted || level <= 0.01) {
+      if (this.audio?.ship) this.audio.ship.gain.gain.value = 0;
+      return;
+    }
+    if (!this.ensure()) return;
+    const c = this.audio.ctx;
+    if (!this.audio.ship) {
+      const o = c.createOscillator(); o.type = "sawtooth"; o.frequency.value = 58;
+      const lfo = c.createOscillator(); lfo.frequency.value = 11;
+      const lfoGain = c.createGain(); lfoGain.gain.value = 26;
+      lfo.connect(lfoGain).connect(o.frequency);
+      const am = c.createOscillator(); am.frequency.value = 11;
+      const amGain = c.createGain(); amGain.gain.value = 0.5;
+      const vca = c.createGain(); vca.gain.value = 0.5;
+      am.connect(amGain).connect(vca.gain);
+      const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 420;
+      const gain = c.createGain(); gain.gain.value = 0;
+      o.connect(f).connect(vca).connect(gain).connect(this.audio.master);
+      o.start(); lfo.start(); am.start();
+      this.audio.ship = { gain };
+    }
+    const target = Math.min(0.16, level * 0.16);
+    this.audio.ship.gain.gain.setTargetAtTime(target, c.currentTime, 0.18);
+  }
   step() { this.noise(0.05, 500, 0.05, "lowpass"); }
   skid() { this.noise(0.22, 1400, 0.08, "bandpass"); }
   win() {

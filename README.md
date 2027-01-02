@@ -1,13 +1,16 @@
 # Xiaobai
 
-Level 1. Xiaobai steps out of her front door. Bottles rain down from the
-fire escapes. Watch the shadows, find the quiet moment, dash to the cafe.
-One bonk and it is over.
+Level 1, now a 3x-longer road. Xiaobai steps out of her front door.
+Bottles rain down from the fire escapes, and the grumpy neighbor's
+airship flies over dropping poop. Watch the shadows, find the quiet
+moment, dash stretch by stretch to the cafe. One bonk — or one splat —
+and it is over, but Retry resumes at the last safe spot reached.
 
 Play: https://xiaomonsteer.github.io/xiaobai/
 
 Hold ▶ / → / Space to run, ◀ / ← to retreat. Release to stop.
-The porch, the tree, and the cafe awning are safe.
+The porch, the trees, the market stall, and the cafe awning are safe
+(and are checkpoints).
 
 Built on Phaser 3.90 (MIT, vendored in `vendor/`, no CDN, no build step).
 All art is code-drawn — continuous bezier silhouettes generated per frame

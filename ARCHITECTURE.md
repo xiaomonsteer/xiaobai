@@ -13,7 +13,8 @@ on software GPUs).
 | `js/logic.js` | Pure simulation (player, hazard spawner, collision, events). No DOM/Phaser; runs in Node for tests + bot playtest. `new Game({level})`. |
 | `js/rig.js` | Xiaobai rig + animation state machine (idle/run/skid/hit/win; jump/duck slot in as new states). Limbs/skirt/hair are continuous bezier envelopes redrawn per frame around FK joints — no segmented sprites. |
 | `js/art/character.js` | Authored SVG textures: expression heads, bottles, balcony neighbor. |
-| `js/art/background.js` | Painterly street painted once to a canvas texture (jittered shapes, brush strokes, grain). Theme colours come from the level data. |
+| `js/art/background.js` | Painterly street painted once to a canvas texture (jittered shapes, brush strokes, grain), sized from `level.world.w`; trees/stall/cafe landmarks from level data. |
+| `js/art/airship.js` | Painted canvas textures: airship (paneled envelope, gondola, pilot, banner), propeller, poop, splat, fly. |
 | `js/sound.js` | WebAudio synth sound bank (whistle, shatter, bonk, win...). |
 | `js/input.js` | Input abstraction: keyboard + hold buttons -> `{left, right}`. |
 | `js/main.js` | Phaser scenes (Boot -> Game), hazard sprites + telegraph shadows, particles, camera (full scene wide / follow-crop portrait), DOM overlay card. |
@@ -28,7 +29,12 @@ on software GPUs).
 3. Point `main.js` at the new level (or add a level-select scene).
 The sim, rig, hazards, input, sound and UI carry over unchanged.
 New hazard kinds: add a pattern `kind` + texture + spawn handling in
-`main.js` `onEvent`; collision stays in `logic.js`.
+`main.js` `onEvent`; collision stays in `logic.js`. The airship is the
+worked example: `hazard.airship` in level data (period synced to 2x the
+bottle cycle, drop lanes with alternate-pass offset), schedule/drop/
+collision in `logic.js`, sprite/sound/splat in `main.js`/`sound.js`.
+Safe zones are checkpoints: `retry()` resumes at the last one reached,
+at its `respawnOffset` hazard-clock time; `start()` is a full restart.
 
 ## Art technique (anti-wooden)
 

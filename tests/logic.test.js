@@ -1,14 +1,30 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  Game, PATTERN, PATTERN_PERIOD, SAFE_ZONES, START_X, GOAL_X,
-  fallTimeTo, inSafeZone, WORLD, PLAYER, BOTTLE,
+  Game, PATTERN, PATTERN_PERIOD, SAFE_ZONES, START_X, GOAL_X, AIRSHIP,
+  fallTimeTo, inSafeZone, WORLD, PLAYER, BOTTLE, airshipAt,
 } from "../js/logic.js";
 
 const DT = 1 / 240;
+const TARGETS = [900, 1660, 2390, GOAL_X];
+
+// Patient staged policy: wait in each safe spot for the bottle quiet tail
+// with the airship not over the next stretch, then dash to the next spot.
+function staged(g) {
+  const p = g.player;
+  const ti = TARGETS.findIndex((tx) => p.x < tx - 5);
+  if (ti < 0) return { right: true };
+  if (!inSafeZone(p.x)) return { right: true };
+  const phase = g.time % PATTERN_PERIOD;
+  const ship = g.airship;
+  const shipOver = ship.active && ship.x > p.x - 80 && ship.x < TARGETS[ti] + 120;
+  const poopFalling = g.bottles.some(
+    (b) => b.kind === "poop" && b.x > p.x && b.x < TARGETS[ti] + 60);
+  return { right: phase >= 4.7 && phase < 5.4 && !shipOver && !poopFalling };
+}
 
 // Run a policy function (game, t) -> input until hit/win or max seconds.
-function run(policy, { seed = 1, jitter = false, max = 30 } = {}) {
+function run(policy, { seed = 1, jitter = false, max = 90 } = {}) {
   const g = new Game({ seed, jitter });
   g.start();
   for (let t = 0; t < max; t += DT) {
@@ -20,16 +36,19 @@ function run(policy, { seed = 1, jitter = false, max = 30 } = {}) {
   return { phase: g.phase, t: g.time, x: g.player.x, game: g };
 }
 
-test("state flow: ready -> playing -> win -> again", () => {
-  const g = new Game({ seed: 1, jitter: false });
+test("road is ~3x: world 3200, crossing 2700, four stretches", () => {
+  assert.equal(WORLD.w, 3200);
+  assert.equal(GOAL_X - START_X, 2700);
+  assert.equal(SAFE_ZONES.length, 5);
+});
+
+test("state flow: ready -> playing -> win -> again (full restart)", () => {
+  const g = new Game({ seed: 1, jitter: true });
   assert.equal(g.phase, "ready");
   g.start();
   assert.equal(g.phase, "playing");
   assert.equal(g.attempt, 1);
-  // Wait for the quiet window, then dash.
-  for (let t = 0; t < 12 && g.phase === "playing"; t += DT) {
-    g.step({ right: g.time >= 4.35 }, DT);
-  }
+  for (let t = 0; t < 90 && g.phase === "playing"; t += DT) g.step(staged(g), DT);
   assert.equal(g.phase, "win");
   assert.ok(g.player.x >= GOAL_X);
   g.start();
@@ -37,77 +56,133 @@ test("state flow: ready -> playing -> win -> again", () => {
   assert.equal(g.attempt, 2);
   assert.equal(g.player.x, START_X);
   assert.equal(g.bottles.length, 0);
+  assert.equal(g.checkpoint.name, "porch");
 });
 
-test("blind immediate dash gets bonked (all seeds, with jitter)", () => {
+test("blind immediate dash gets hit (all seeds, with jitter)", () => {
   for (let seed = 1; seed <= 40; seed++) {
     const r = run(() => ({ right: true }), { seed, jitter: true });
     assert.equal(r.phase, "hit", "seed " + seed);
   }
 });
 
-test("waiting for the quiet window wins (all seeds, with jitter)", () => {
+test("patient staged dash via safe spots wins (all seeds, with jitter)", () => {
   for (let seed = 1; seed <= 40; seed++) {
-    const r = run((g) => ({ right: g.time >= 4.35 }), { seed, jitter: true });
-    assert.equal(r.phase, "win", "seed " + seed + " t=" + r.t);
+    const r = run(staged, { seed, jitter: true });
+    assert.equal(r.phase, "win", "seed " + seed + " t=" + r.t + " x=" + r.x);
   }
 });
 
-test("many dash timings win, many get hit: timing matters", () => {
+test("one nonstop dash usually fails: stop-and-go matters", () => {
   let wins = 0, hits = 0;
-  for (let w = 0; w < PATTERN_PERIOD; w += 0.05) {
-    const r = run((g, t) => ({ right: t >= w }));
+  for (let w = 0; w < PATTERN_PERIOD; w += 0.1) {
+    const r = run((g, t) => ({ right: t >= w }), { max: 25 });
     if (r.phase === "win") wins++;
     else if (r.phase === "hit") hits++;
   }
-  assert.ok(wins >= 30, "wins " + wins);
-  assert.ok(hits >= 30, "hits " + hits);
+  assert.ok(hits > wins * 2, `wins ${wins} hits ${hits}`);
 });
 
-test("two-stage via the tree is passable", () => {
-  let stage = 0, treeAt = 0;
-  const r = run((g, t) => {
-    if (stage === 0) {
-      if (g.player.x >= 640) { stage = 1; treeAt = t; }
-      return { right: t >= 4.35 };
-    }
-    return { right: t >= treeAt + 0.4 };
-  }, { seed: 7, jitter: true });
-  assert.equal(r.phase, "win");
+test("checkpoint: retry resumes at last safe spot, not home", () => {
+  const g = new Game({ seed: 3, jitter: true });
+  g.start();
+  for (let t = 0; t < 30 && g.player.x < 900; t += DT)
+    g.step({ right: g.time >= 4.7 }, DT);
+  assert.equal(g.checkpoint.name, "tree");
+  assert.equal(g.checkpoint.respawnX, 900);
+  // Stand in the poop stretch until hit.
+  g.player.x = 1200; g.player.vx = 0;
+  for (let t = 0; t < 40 && g.phase === "playing"; t += DT) g.step({}, DT);
+  assert.equal(g.phase, "hit");
+  g.retry();
+  assert.equal(g.phase, "playing");
+  assert.equal(g.player.x, 900);
+  assert.equal(g.attempt, 2);
+  // And the staged policy can finish from the checkpoint.
+  for (let t = 0; t < 90 && g.phase === "playing"; t += DT) g.step(staged(g), DT);
+  assert.equal(g.phase, "win");
 });
 
-test("safe zones really are safe; open spots get hit", () => {
-  for (const x of [START_X, 640]) {
+test("safe spots are safe from bottles AND poop; open spots get hit", () => {
+  for (const z of SAFE_ZONES.slice(0, 4)) {
     const r = run((g, t) => {
-      if (t < DT) g.player.x = x;
+      if (t < DT) { g.player.x = z.respawnX; g.player.vx = 0; }
       return {};
-    }, { max: PATTERN_PERIOD * 2 + 1 });
-    assert.equal(r.phase, "playing", "stand at " + x);
+    }, { max: AIRSHIP.period * 2 + 1 });
+    assert.equal(r.phase, "playing", "stand at " + z.name);
   }
-  for (const x of [350, 430, 520, 850, 920]) {
+  for (const x of [430, 610, 2000, 2600]) {
     const r = run((g, t) => {
-      if (t < DT) g.player.x = x;
+      if (t < DT) { g.player.x = x; g.player.vx = 0; }
       return {};
-    }, { max: PATTERN_PERIOD + 1 });
+    }, { max: AIRSHIP.period + 1 });
     assert.equal(r.phase, "hit", "stand at " + x);
   }
 });
 
-test("bottles never spawn over a safe zone", () => {
+test("standing under the airship path gets pooped", () => {
+  for (const x of [1200, 1350, 2050]) {
+    const g = new Game({ seed: 1, jitter: false });
+    g.start();
+    g.player.x = x; g.player.vx = 0;
+    // Neutralise bottles: only poop may hit in this test.
+    let kind = null;
+    for (let t = 0; t < AIRSHIP.period * 2 && g.phase === "playing"; t += DT) {
+      g.step({}, DT);
+      g.bottles = g.bottles.filter((b) => b.kind === "poop");
+      if (g.phase === "hit") kind = g.hitKind;
+    }
+    assert.equal(kind, "poop", "stand at " + x);
+  }
+});
+
+test("hazards never land on a safe zone", () => {
   for (const item of PATTERN) {
-    assert.ok(!inSafeZone(item.x), "x=" + item.x);
-    for (const z of SAFE_ZONES) {
-      assert.ok(item.x < z.x0 - 20 || item.x > z.x1 + 20,
-        `x=${item.x} too close to ${z.name}`);
+    assert.ok(!inSafeZone(item.x), "bottle x=" + item.x);
+    for (const z of SAFE_ZONES)
+      assert.ok(item.x < z.x0 - 54 || item.x > z.x1 + 54,
+        `bottle x=${item.x} too close to ${z.name}`);
+  }
+  const landDrift = AIRSHIP.poopVx * fallTimeTo(WORLD.groundY, AIRSHIP.dropY, AIRSHIP.poopGravity);
+  for (const lane of AIRSHIP.lanes) {
+    for (const off of [0, AIRSHIP.laneOffsetAlt]) {
+      const land = lane + off + landDrift;
+      assert.ok(!inSafeZone(land), "poop lands " + land);
+      for (const z of SAFE_ZONES)
+        assert.ok(land < z.x0 - AIRSHIP.poopHitHalfWidth ||
+                  land > z.x1 + AIRSHIP.poopHitHalfWidth,
+          `poop lands ${land} too close to ${z.name}`);
     }
   }
 });
 
-test("telegraph: bottle takes >0.5s to reach head height", () => {
+test("airship schedule: synced period, readable pass, lane alternation", () => {
+  assert.equal(AIRSHIP.period, PATTERN_PERIOD * 2);
+  const a = airshipAt(AIRSHIP.enterT + 1);
+  assert.ok(a.active && a.x > AIRSHIP.startX);
+  const gone = airshipAt(AIRSHIP.enterT + AIRSHIP.period - 0.5);
+  assert.ok(!gone.active, "quiet gap between passes");
+  // Drops happen, only poop, and alternate passes shift lanes.
+  const g = new Game({ seed: 1, jitter: false });
+  g.start();
+  const drops = [];
+  for (let t = 0; t < AIRSHIP.period * 2; t += DT) {
+    g.step({}, DT);
+    for (const ev of g.drainEvents())
+      if (ev.type === "spawn" && ev.bottle.kind === "poop")
+        drops.push({ t: g.time, x: ev.bottle.x });
+    g.bottles = []; // keep her alive at the porch; we only count drops
+    if (g.phase !== "playing") break;
+  }
+  assert.ok(drops.length >= AIRSHIP.lanes.length * 2 - 2, "drops " + drops.length);
+});
+
+test("telegraph: bottle and poop take >0.5s to reach head height", () => {
   const headTop = WORLD.groundY - PLAYER.height;
   assert.ok(fallTimeTo(headTop) > 0.5, fallTimeTo(headTop));
-  assert.ok(fallTimeTo(WORLD.groundY) > fallTimeTo(headTop));
-  assert.ok(BOTTLE.spawnY < headTop);
+  const poopT = fallTimeTo(headTop, AIRSHIP.dropY, AIRSHIP.poopGravity);
+  assert.ok(poopT > 0.55, poopT);
+  assert.ok(BOTTLE.spawnY < headTop && AIRSHIP.dropY < headTop);
 });
 
 test("movement: accelerates, caps, decelerates, retreats left", () => {
@@ -125,7 +200,7 @@ test("movement: accelerates, caps, decelerates, retreats left", () => {
   assert.equal(g.player.dir, -1);
 });
 
-test("hit is immediate and final; bottles keep falling after", () => {
+test("hit is immediate and final; hazards keep falling after", () => {
   const r = run(() => ({ right: true }));
   assert.equal(r.phase, "hit");
   const x = r.game.player.x;
@@ -134,15 +209,15 @@ test("hit is immediate and final; bottles keep falling after", () => {
   assert.equal(r.game.player.x, x);
 });
 
-test("events: spawn, shatter, hit, win are emitted", () => {
-  const g = new Game({ seed: 1, jitter: false });
+test("events: spawn, shatter, splat, checkpoint, airship, win emitted", () => {
+  const g = new Game({ seed: 1, jitter: true });
   g.start();
   const types = new Set();
-  for (let t = 0; t < 12 && g.phase === "playing"; t += DT) {
-    g.step({ right: g.time >= 4.35 }, DT);
+  for (let t = 0; t < 90 && g.phase === "playing"; t += DT) {
+    g.step(staged(g), DT);
     for (const ev of g.drainEvents()) types.add(ev.type);
   }
-  assert.ok(types.has("spawn"));
-  assert.ok(types.has("shatter"));
-  assert.ok(types.has("win"));
+  assert.equal(g.phase, "win");
+  for (const t of ["spawn", "shatter", "splat", "checkpoint", "airship", "win"])
+    assert.ok(types.has(t), "missing event " + t);
 });

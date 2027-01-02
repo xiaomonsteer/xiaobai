@@ -8,6 +8,7 @@ import { Game } from "./logic.js";
 import { LEVEL1 } from "./levels.js";
 import { XiaobaiRig, loadPartTextures } from "./rig.js";
 import { paintBackground } from "./art/background.js";
+import { paintAirship, paintPropeller, paintPoop, paintSplat, paintFly } from "./art/airship.js";
 import { SoundBank } from "./sound.js";
 import { Input } from "./input.js";
 
@@ -115,6 +116,13 @@ class BootScene extends Phaser.Scene {
   create() {
     if (!this.textures.exists("bg"))
       this.textures.addCanvas("bg", paintBackground(level));
+    if (!this.textures.exists("airship")) {
+      this.textures.addCanvas("airship", paintAirship());
+      this.textures.addCanvas("propeller", paintPropeller());
+      this.textures.addCanvas("poop", paintPoop());
+      this.textures.addCanvas("splat", paintSplat());
+      this.textures.addCanvas("fly", paintFly());
+    }
     makeEffectTextures(this);
     this.scene.start("game");
   }
@@ -133,13 +141,15 @@ class GameScene extends Phaser.Scene {
     this.lastStepPhase = 0;
 
     const bg = this.add.image(0, 0, "bg").setOrigin(0, 0);
-    bg.setScale(1280 / bg.width, 720 / bg.height);
+    bg.setScale(level.world.w / bg.width, 720 / bg.height);
     bg.setDepth(0);
 
     this.neighbors = level.throwers.map(({ x }, i) => {
       const n = this.add.image(x + 6, 196, "neighbor");
-      n.setScale(i ? -0.27 : 0.31, i ? 0.27 : 0.31); // varied size, mirrored
-      if (i) n.setTint(0xd8c2e8);
+      const sc = [0.31, 0.27, 0.29][i % 3];
+      n.setScale(i % 2 ? -sc : sc, sc); // varied size, mirrored
+      if (i === 1) n.setTint(0xd8c2e8);
+      if (i === 2) n.setTint(0xbfe0d8);
       n.setDepth(2);
       n.setOrigin(0.5, 0.62);
       n.userData = { baseY: 196, shake: 0, x };
@@ -155,6 +165,19 @@ class GameScene extends Phaser.Scene {
 
     this.bottleSprites = new Map();
     this.particles = [];
+    this.decals = [];
+    this.stinkT = 0;
+    // Airship (envelope+gondola+pilot texture, spinning propeller behind).
+    this.shipProp = this.add.image(-182, 4, "propeller").setScale(0.8);
+    this.shipImg = this.add.image(0, 0, "airship").setScale(0.8);
+    this.ship = this.add.container(-9999, level.hazard.airship.y,
+                                   [this.shipProp, this.shipImg]);
+    this.ship.setDepth(5);
+    // Poop-on-head tableau pieces (shown on a poop hit).
+    this.poopHead = this.add.image(0, 0, "poop").setDepth(9).setVisible(false);
+    this.poopHead.setScale(0.95);
+    this.headFlies = [0, 1, 2].map(() =>
+      this.add.image(0, 0, "fly").setDepth(10).setVisible(false));
     this.stars = [0, 1, 2].map(() => {
       const s = this.add.image(0, 0, "star").setDepth(9).setVisible(false);
       s.setScale(0.85);
@@ -194,13 +217,26 @@ class GameScene extends Phaser.Scene {
   startRun() {
     if (!sound.muted) sound.ensure();
     sound.pop();
-    this.game_.start();
+    // Retry after a hit resumes at the last safe spot (checkpoint);
+    // Start / Again is a full restart from home.
+    if (this.game_.phase === "hit") this.game_.retry();
+    else this.game_.start();
     els.tryEl.textContent = "Try " + this.game_.attempt;
     this.hideCard();
     this.bump.setVisible(false);
+    this.poopHead.setVisible(false);
+    this.headFlies.forEach((f) => f.setVisible(false));
     this.stars.forEach((s) => s.setVisible(false));
-    for (const [, spr] of this.bottleSprites) { spr.img.destroy(); spr.shadow.destroy(); spr.ghosts?.forEach((g) => g.destroy()); }
+    for (const [, spr] of this.bottleSprites) this.destroyHazardSprite(spr);
     this.bottleSprites.clear();
+    for (const d of this.decals) d.im.destroy();
+    this.decals = [];
+  }
+
+  destroyHazardSprite(spr) {
+    spr.img.destroy(); spr.shadow.destroy();
+    spr.ghosts?.forEach((g) => g.destroy());
+    spr.flies?.forEach((f) => f.destroy());
   }
 
   burst(x, y, key, n, opts = {}) {
@@ -229,20 +265,53 @@ class GameScene extends Phaser.Scene {
     const g = this.game_;
     if (ev.type === "spawn") {
       const b = ev.bottle;
-      const img = this.add.image(b.x, b.y, b.kind === "green" ? "bottleGreen" : "bottleAmber");
-      img.setScale(0.37); img.setDepth(7); // ~62px tall bottle, readable threat
+      const isPoop = b.kind === "poop";
+      const img = this.add.image(b.x, b.y,
+        isPoop ? "poop" : b.kind === "green" ? "bottleGreen" : "bottleAmber");
+      img.setScale(isPoop ? 0.78 : 0.37); img.setDepth(7);
       const shadow = this.add.image(b.x, level.world.groundY + 6, "shadow");
       shadow.setDepth(3);
-      const ghosts = [0.16, 0.08].map((a) => {
+      const ghosts = isPoop ? [] : [0.16, 0.08].map((a) => {
         const gh = this.add.image(b.x, b.y - 30, img.texture.key);
         gh.setScale(0.37); gh.setDepth(6); gh.setAlpha(a);
         return gh;
       });
-      this.bottleSprites.set(b.id, { img, shadow, ghosts });
-      sound.whistle(b.id);
-      const nb = this.neighbors.reduce((best, n) =>
-        Math.abs(n.userData.x - b.x) < Math.abs(best.userData.x - b.x) ? n : best);
-      nb.userData.shake = 0.45;
+      const flies = isPoop
+        ? [0, 1].map(() => this.add.image(b.x, b.y, "fly").setDepth(8).setScale(0.9))
+        : [];
+      this.bottleSprites.set(b.id, { img, shadow, ghosts, flies });
+      if (isPoop) {
+        sound.poopWhistle(b.id);
+      } else {
+        sound.whistle(b.id);
+        const nb = this.neighbors.reduce((best, n) =>
+          Math.abs(n.userData.x - b.x) < Math.abs(best.userData.x - b.x) ? n : best);
+        nb.userData.shake = 0.45;
+      }
+    } else if (ev.type === "splat") {
+      const b = ev.bottle;
+      sound.stopWhistle(b.id);
+      const near = Math.abs(b.x - g.player.x) < 200;
+      sound.splat(near);
+      const decal = this.add.image(b.x, level.world.groundY + 4, "splat");
+      decal.setDepth(3); decal.setScale(0.95);
+      this.decals.push({ im: decal, life: 0, maxLife: 5 });
+      this.burst(b.x, level.world.groundY - 10, "dust", 9,
+                 { speed: 170, up: 150, scale: 0.85, grav: 620,
+                   tints: [0x8a5a30, 0x7a4a26, 0xa5764a] });
+      // smell wisps rising off the splat
+      this.burst(b.x, level.world.groundY - 26, "dust", 4,
+                 { speed: 26, up: 66, scale: 0.8, grav: -60, life: 1.4,
+                   tints: [0x9fc46a, 0xb8d488] });
+      if (near) this.cameras.main.shake(90, 0.0024);
+      const spr = this.bottleSprites.get(b.id);
+      if (spr) { this.destroyHazardSprite(spr); this.bottleSprites.delete(b.id); }
+    } else if (ev.type === "checkpoint") {
+      sound.pop();
+      this.burst(ev.x, level.world.groundY - 150, "confetti", 12, {
+        speed: 150, up: 170, scale: 0.7, grav: 460, life: 0.9,
+        tints: [0xf4c95d, 0x2bb3a3, 0xe4578a],
+      });
     } else if (ev.type === "shatter") {
       const b = ev.bottle;
       sound.stopWhistle(b.id);
@@ -252,7 +321,7 @@ class GameScene extends Phaser.Scene {
       this.burst(b.x, level.world.groundY - 12, "foam", 8, { speed: 130, up: 170, scale: 0.8, grav: 560 });
       if (near) this.cameras.main.shake(90, 0.0022);
       const spr = this.bottleSprites.get(b.id);
-      if (spr) { spr.img.destroy(); spr.shadow.destroy(); spr.ghosts?.forEach((g) => g.destroy()); this.bottleSprites.delete(b.id); }
+      if (spr) { this.destroyHazardSprite(spr); this.bottleSprites.delete(b.id); }
     } else if (ev.type === "nearmiss") {
       sound.whoosh();
       this.gaspT = 0.55;
@@ -260,14 +329,22 @@ class GameScene extends Phaser.Scene {
                  { speed: 90, up: 60, scale: 0.8, grav: 420, life: 0.55 });
     } else if (ev.type === "hit") {
       sound.stopWhistle(ev.bottle.id);
-      sound.bonk();
+      const isPoop = ev.kind === "poop";
+      if (isPoop) { sound.splat(true); sound.bonk(); } else sound.bonk();
       this.cameras.main.shake(240, 0.006);
       this.burst(ev.x, level.world.groundY - 258, "star", 7,
                  { speed: 210, up: 150, scale: 0.9, life: 0.9 });
+      if (isPoop)
+        this.burst(ev.x, level.world.groundY - 250, "dust", 10,
+                   { speed: 190, up: 170, scale: 0.85, grav: 640,
+                     tints: [0x8a5a30, 0x7a4a26, 0x9fc46a] });
       const spr = this.bottleSprites.get(ev.bottle.id);
-      if (spr) { spr.img.destroy(); spr.shadow.destroy(); spr.ghosts?.forEach((g) => g.destroy()); this.bottleSprites.delete(ev.bottle.id); }
-      this.cardTimer = this.time.delayedCall(1050, () =>
-        this.showCard("💫", "Ouch!", "Watch the shadows", "Retry"));
+      if (spr) { this.destroyHazardSprite(spr); this.bottleSprites.delete(ev.bottle.id); }
+      const cp = g.checkpoint;
+      this.cardTimer = this.time.delayedCall(1150, () =>
+        this.showCard(isPoop ? "💩" : "💫", isPoop ? "Eww!" : "Ouch!",
+                      cp.name === "porch" ? "Watch the shadows" : "Back to the " + cp.name,
+                      "Retry"));
     } else if (ev.type === "win") {
       sound.win();
       this.burst(g.player.x, level.world.groundY - 240, "confetti", 46, {
@@ -329,11 +406,22 @@ class GameScene extends Phaser.Scene {
         gh.setPosition(b.x, b.y - 34 * (gi + 1) - b.vy * 0.012 * (gi + 1));
         gh.setRotation(b.rot - b.vr * 0.05 * (gi + 1));
       });
+      const spawnY = b.kind === "poop" ? level.hazard.airship.dropY
+                                       : level.hazard.bottles.spawnY;
       const hK = Phaser.Math.Clamp(
-        (b.y - level.hazard.spawnY) / (level.world.groundY - level.hazard.spawnY), 0, 1);
-      spr.shadow.setPosition(b.x, level.world.groundY + 6);
-      spr.shadow.setScale(0.25 + hK * 0.85, 0.5 + hK * 0.6);
+        (b.y - spawnY) / (level.world.groundY - spawnY), 0, 1);
+      // Poop shadow leads the drift so the landing spot reads clearly.
+      const landX = b.x + (b.vx || 0) * Math.max(0,
+        (level.world.groundY - b.y) / Math.max(60, b.vy + 240));
+      spr.shadow.setPosition(b.kind === "poop" ? landX : b.x, level.world.groundY + 6);
+      const shScale = b.kind === "poop" ? 1.25 : 1;
+      spr.shadow.setScale((0.25 + hK * 0.85) * shScale, (0.5 + hK * 0.6) * shScale);
       spr.shadow.setAlpha(0.35 + hK * 0.65);
+      spr.flies?.forEach((f, fi) => {
+        const a = this.time_ * 9 + fi * Math.PI + b.id;
+        f.setPosition(b.x + Math.cos(a) * 34, b.y - 16 + Math.sin(a * 1.7) * 10);
+        f.setFlipX(Math.cos(a) < 0);
+      });
       if (Math.abs(b.x - p.x) < 105 && b.y < level.world.groundY - 190) bottleClose = true;
     }
     if (bottleClose && g.phase === "playing") this.gaspT = Math.max(this.gaspT, 0.18);
@@ -367,13 +455,59 @@ class GameScene extends Phaser.Scene {
     // (-236,-58) x rig SCALE 0.46 = (-109,-27) game px from player origin.
     if (g.phase === "hit" && g.phaseTime > 0.55) {
       const hx = p.x - 109, hy = level.world.groundY - 27;
-      this.bump.setVisible(true).setPosition(hx + 10, hy - 30).setScale(0.9);
+      if (g.hitKind === "poop") {
+        this.poopHead.setVisible(true)
+          .setPosition(hx + 6, hy - 34).setRotation(-0.18);
+        this.headFlies.forEach((f, i) => {
+          const a = this.time_ * 6.5 + i * (Math.PI * 2 / 3);
+          f.setVisible(true)
+           .setPosition(hx + Math.cos(a) * 56, hy - 52 + Math.sin(a * 1.6) * 13)
+           .setFlipX(Math.cos(a) < 0);
+        });
+        this.stinkT -= dt;
+        if (this.stinkT <= 0) {
+          this.stinkT = 0.34;
+          this.burst(hx + 6, hy - 58, "dust", 2,
+                     { speed: 20, up: 58, scale: 0.75, grav: -70, life: 1.3,
+                       tints: [0x9fc46a, 0xb8d488] });
+        }
+      } else {
+        this.bump.setVisible(true).setPosition(hx + 10, hy - 30).setScale(0.9);
+      }
       this.stars.forEach((s, i) => {
         const a = this.time_ * 3.4 + i * (Math.PI * 2 / 3);
         s.setVisible(true)
          .setPosition(hx + Math.cos(a) * 52, hy - 38 + Math.sin(a) * 15)
          .setRotation(a);
       });
+    }
+
+    // Airship: bob, tilt, propeller, engine putter by proximity.
+    {
+      const ship = g.airship;
+      if (ship.active) {
+        this.ship.setVisible(true);
+        this.ship.x = ship.x;
+        this.ship.y = ship.y + Math.sin(this.time_ * 1.7) * 7;
+        this.ship.rotation = Math.sin(this.time_ * 1.3) * 0.022;
+        this.shipProp.rotation += dt * 34;
+        const camCx = this.cameras.main.scrollX +
+          this.scale.width / this.cameras.main.zoom / 2;
+        const prox = Phaser.Math.Clamp(1 - Math.abs(ship.x - camCx) / 1150, 0, 1);
+        sound.airship(g.phase === "playing" || g.phase === "hit" ? prox : prox * 0.4);
+      } else {
+        this.ship.setVisible(false);
+        sound.airship(0);
+      }
+    }
+
+    // Splat decals fade out.
+    for (let i = this.decals.length - 1; i >= 0; i--) {
+      const d = this.decals[i];
+      d.life += dt;
+      if (d.life > d.maxLife - 1.2)
+        d.im.setAlpha(Math.max(0, (d.maxLife - d.life) / 1.2));
+      if (d.life >= d.maxLife) { d.im.destroy(); this.decals.splice(i, 1); }
     }
 
     // Particles.

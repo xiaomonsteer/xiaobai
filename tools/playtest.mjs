@@ -1,16 +1,20 @@
-// Bot playtest: proves the level is passable with timing, punishes a
-// blind dash, and that the safe spots are safe. Run: node tools/playtest.mjs
-import { Game, PATTERN_PERIOD } from "../js/logic.js";
+// Bot playtest: proves the 3x level is passable with timing, punishes a
+// blind dash, safe spots are safe from bottles+poop, standing under the
+// airship gets pooped, and checkpoint retry resumes mid-road.
+// Run: node tools/playtest.mjs
+import { Game, AIRSHIP, inSafeZone, GOAL_X } from "../js/logic.js";
 
 const DT = 1 / 240;
-function run(policy, { seed = 1, jitter = true, max = 30 } = {}) {
+const TARGETS = [900, 1660, 2390, GOAL_X];
+function run(policy, { seed = 1, jitter = true, max = 90 } = {}) {
   const g = new Game({ seed, jitter });
   g.start();
   for (let t = 0; t < max; t += DT) {
     g.step(policy(g, t), DT);
-    if (g.phase === "hit" || g.phase === "win") return { phase: g.phase, t: g.time };
+    if (g.phase === "hit" || g.phase === "win")
+      return { phase: g.phase, t: g.time, x: g.player.x, kind: g.hitKind, game: g };
   }
-  return { phase: g.phase, t: g.time };
+  return { phase: g.phase, t: g.time, x: g.player.x, game: g };
 }
 
 let failures = 0;
@@ -19,48 +23,81 @@ const check = (name, ok, extra = "") => {
   if (!ok) failures++;
 };
 
-// Blind dash: should (almost) always be bonked.
+// Blind dash: should (almost) always be hit.
 let blindWins = 0;
-for (let seed = 1; seed <= 60; seed++) {
+for (let seed = 1; seed <= 60; seed++)
   if (run(() => ({ right: true }), { seed }).phase === "win") blindWins++;
-}
 check("blind immediate dash is punished", blindWins === 0, blindWins + "/60 wins");
 
-// Patient dash in the quiet window: should always pass.
-let patientWins = 0;
-for (let seed = 1; seed <= 60; seed++) {
-  if (run((g) => ({ right: g.time >= 4.35 }), { seed }).phase === "win") patientWins++;
+// Patient staged dash (quiet tail + no airship overhead): always passes.
+function staged(g) {
+  const p = g.player;
+  const ti = TARGETS.findIndex((tx) => p.x < tx - 5);
+  if (ti < 0) return { right: true };
+  if (!inSafeZone(p.x)) return { right: true };
+  const phase = g.time % 7.4;
+  const ship = g.airship;
+  const shipOver = ship.active && ship.x > p.x - 80 && ship.x < TARGETS[ti] + 120;
+  const poopFalling = g.bottles.some(
+    (b) => b.kind === "poop" && b.x > p.x && b.x < TARGETS[ti] + 60);
+  return { right: phase >= 4.7 && phase < 5.4 && !shipOver && !poopFalling };
 }
-check("waiting for the quiet window passes", patientWins === 60, patientWins + "/60 wins");
+let patientWins = 0, patientTime = 0;
+for (let seed = 1; seed <= 60; seed++) {
+  const r = run(staged, { seed });
+  if (r.phase === "win") { patientWins++; patientTime += r.t; }
+}
+check("patient staged dash passes", patientWins === 60,
+  patientWins + "/60 wins, avg " + (patientTime / Math.max(1, patientWins)).toFixed(1) + "s");
 
-// A reactive bot with no pattern knowledge: run right, dodge away from
-// any bottle about to land on her, pause before a shadow just ahead.
-// This is what a first-time player does by watching the shadows.
+// Reactive bot, no pattern knowledge: run right, dodge away from any
+// hazard about to land on her, pause before a shadow just ahead.
 function reactive(g) {
   const p = g.player;
-  let threat = null;
   for (const b of g.bottles) {
-    if (b.y > 235 && b.y < 580 && Math.abs(b.x - p.x) < 78) threat = b;
+    const tLand = Math.sqrt(Math.max(0, 2 * (612 - b.y)) / b.gravity);
+    const dx = b.x + (b.vx || 0) * tLand - p.x;
+    if (b.y > 330 && Math.abs(dx) < 55) return dx >= 0 ? { left: true } : { right: true };
+    if (b.y > 210 && dx > 18 && dx < 118) return {};
   }
-  if (threat) return threat.x >= p.x ? { left: true } : { right: true };
-  const ahead = g.bottles.some(
-    (b) => b.x - p.x > 34 && b.x - p.x < 105 && b.y > 395);
-  if (ahead) return {};
   return { right: true };
 }
 let reactiveWins = 0;
-for (let seed = 1; seed <= 60; seed++) {
-  if (run(reactive, { seed, max: 40 }).phase === "win") reactiveWins++;
-}
+for (let seed = 1; seed <= 60; seed++)
+  if (run(reactive, { seed }).phase === "win") reactiveWins++;
 check("reactive stop-and-go bot passes", reactiveWins >= 45, reactiveWins + "/60 wins");
 
-// Standing in the open gets hit; porch and tree are safe.
-for (const [x, want] of [[165, "playing"], [640, "playing"], [430, "hit"], [850, "hit"]]) {
+// One nonstop dash at the best timing still usually fails.
+let dashWins = 0;
+for (let w = 0; w < 7.4; w += 0.1)
+  if (run((g, t) => ({ right: t >= w }), { jitter: false, max: 25 }).phase === "win")
+    dashWins++;
+check("single nonstop dash usually fails", dashWins <= 25, dashWins + "/74 timings win");
+
+// Standing in the open gets hit (poop stretch included); safe spots safe.
+for (const [x, want] of [[165, "playing"], [900, "playing"], [1660, "playing"],
+                         [2390, "playing"], [430, "hit"], [1200, "hit"], [2600, "hit"]]) {
   const r = run((g, t) => {
-    if (t < DT) g.player.x = x;
+    if (t < DT) { g.player.x = x; g.player.vx = 0; }
     return {};
-  }, { jitter: false, max: PATTERN_PERIOD * 2 });
-  check("standing at x=" + x, r.phase === want, r.phase);
+  }, { jitter: false, max: AIRSHIP.period * 2 });
+  check("standing at x=" + x, r.phase === want, r.phase + (r.kind ? " by " + r.kind : ""));
+}
+
+// Checkpoint retry resumes at the tree and can finish.
+{
+  const g = new Game({ seed: 3, jitter: true });
+  g.start();
+  for (let t = 0; t < 30 && g.player.x < 900; t += DT)
+    g.step({ right: g.time >= 4.7 }, DT);
+  g.player.x = 1200; g.player.vx = 0;
+  for (let t = 0; t < 40 && g.phase === "playing"; t += DT) g.step({}, DT);
+  const hitKind = g.hitKind;
+  g.retry();
+  const resumed = g.player.x;
+  for (let t = 0; t < 90 && g.phase === "playing"; t += DT) g.step(staged(g), DT);
+  check("checkpoint retry resumes at tree and finishes",
+    resumed === 900 && g.phase === "win", "hit by " + hitKind + ", resumed x=" + resumed);
 }
 
 console.log(failures ? "PLAYTEST FAILED" : "PLAYTEST OK");
