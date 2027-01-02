@@ -87,6 +87,11 @@ h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
   cursor: pointer; touch-action: none;
 }
 .hold-btn.held { transform: translateY(5px); box-shadow: 0 1px 0 #2b1a12; background: #ffcf4d; }
+.jump-btn {
+  flex: 0 1 auto; max-width: 150px; padding: 0 26px; font-size: 21px;
+  background: linear-gradient(180deg, #ffe3ec, #ffb3c8);
+}
+.jump-btn.held { background: #ff8fab; }
 #mid-hint { font-size: 15px; font-weight: 700; color: rgba(255,247,234,0.55); white-space: nowrap; }
 
 @media (max-height: 500px) {

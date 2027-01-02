@@ -1,5 +1,5 @@
 {
-  "description": "Xiaobai \u2014 dodge the bottles, reach the cafe (Phaser 3)",
+  "description": "Xiaobai — dodge the bottles, then jump through the monster (Phaser 3)",
   "license": "MIT",
   "name": "xiaomonsteer-xiaobai",
   "private": true,
@@ -8,5 +8,5 @@
     "test": "node --test \"tests/*.test.js\""
   },
   "type": "module",
-  "version": "2.0.0"
+  "version": "3.0.0"
 }

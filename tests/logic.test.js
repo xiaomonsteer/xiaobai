@@ -221,3 +221,127 @@ test("events: spawn, shatter, splat, checkpoint, airship, win emitted", () => {
   for (const t of ["spawn", "shatter", "splat", "checkpoint", "airship", "win"])
     assert.ok(types.has(t), "missing event " + t);
 });
+
+// ---- Level 2: intestine, jump to dodge ----
+import { LEVEL2 } from "../js/levels.js";
+
+function l2Policy(g) {
+  const p = g.player;
+  const safe = LEVEL2.safeZones.find((z) => p.x >= z.x0 && p.x <= z.x1);
+  if (safe && p.grounded) {
+    const next = LEVEL2.safeZones.find((z) => z.respawnX > safe.respawnX);
+    if (next && g.rollers.some((r) => r.x > p.x + 40 && r.x < next.x0))
+      return {};
+  }
+  let jump = false;
+  if (p.grounded) {
+    for (const r of g.rollers) {
+      const dx = r.x - p.x;
+      if (dx > -20 && dx < 215) jump = true;
+    }
+    for (const pool of LEVEL2.hazard.acid) {
+      const dx = pool.x0 - p.x;
+      if (dx > -10 && dx < 125) jump = true;
+    }
+  }
+  return { right: true, jump };
+}
+function runL2(policy, max = 60) {
+  const g = new Game({ level: LEVEL2, seed: 1 });
+  g.start();
+  for (let t = 0; t < max; t += DT) {
+    g.step(policy(g, t), DT);
+    if (g.phase === "hit" || g.phase === "win")
+      return { phase: g.phase, t: g.time, x: g.player.x, kind: g.hitKind, game: g };
+  }
+  return { phase: g.phase, t: g.time, x: g.player.x, game: g };
+}
+
+test("jump physics: crouch, launch, apex, land", () => {
+  const g = new Game({ level: LEVEL2, seed: 1 });
+  g.start();
+  let maxY = 0, airT = 0, sawJump = false, sawLand = false;
+  for (let t = 0; t < 2; t += DT) {
+    g.step({ jump: t < 0.05 }, DT);
+    maxY = Math.max(maxY, g.player.yOff);
+    if (!g.player.grounded) airT += DT;
+    for (const ev of g.drainEvents()) {
+      if (ev.type === "jump") sawJump = true;
+      if (ev.type === "land") sawLand = true;
+    }
+  }
+  assert.ok(sawJump && sawLand);
+  assert.ok(maxY > 165 && maxY < 205, "apex " + maxY);
+  assert.ok(airT > 0.78 && airT < 1.05, "airtime " + airT);
+  assert.equal(g.player.yOff, 0);
+  assert.ok(g.player.grounded);
+});
+
+test("level 2: running without jumping fails; timed jumps win", () => {
+  const noJump = runL2(() => ({ right: true }));
+  assert.equal(noJump.phase, "hit");
+  assert.equal(noJump.kind, "acid");
+  const bot = runL2(l2Policy);
+  assert.equal(bot.phase, "win", "x=" + bot.x + " kind=" + bot.kind);
+  assert.ok(bot.t < 30, "win time " + bot.t);
+});
+
+test("level 2: checkpoints safe, roller path and acid punish standing", () => {
+  for (const z of LEVEL2.safeZones.slice(0, 4)) {
+    const r = runL2((g, t) => {
+      if (t < DT) { g.player.x = z.respawnX; g.player.vx = 0; }
+      return {};
+    }, 14);
+    assert.equal(r.phase, "playing", "stand at fold " + z.respawnX);
+  }
+  const roller = runL2((g, t) => {
+    if (t < DT) { g.player.x = 760; g.player.vx = 0; }
+    return {};
+  }, 14);
+  assert.equal(roller.phase, "hit");
+  assert.ok(["meatball", "corn", "chili"].includes(roller.kind), roller.kind);
+  const acid = runL2((g, t) => {
+    if (t < DT) { g.player.x = 630; g.player.vx = 0; }
+    return {};
+  }, 5);
+  assert.equal(acid.kind, "acid");
+});
+
+test("level 2: checkpoint retry stays in the intestine", () => {
+  const g = new Game({ level: LEVEL2, seed: 1 });
+  g.start();
+  for (let t = 0; t < 30 && g.player.x < 1065; t += DT) g.step(l2Policy(g), DT);
+  assert.equal(g.checkpoint.respawnX, 1065);
+  g.player.x = 1480; g.player.vx = 0;
+  g.gates[1].nextAt = g.time + 0.05;
+  for (let t = 0; t < 10 && g.phase === "playing"; t += DT) g.step({}, DT);
+  assert.equal(g.phase, "hit");
+  g.retry();
+  assert.equal(g.level.id, "level2");
+  assert.equal(g.player.x, 1065);
+  for (let t = 0; t < 60 && g.phase === "playing"; t += DT) g.step(l2Policy(g), DT);
+  assert.equal(g.phase, "win");
+});
+
+test("level transition: loadLevel swaps data and resets checkpoint", () => {
+  const g = new Game({ seed: 1 });
+  g.start();
+  g.loadLevel(LEVEL2);
+  assert.equal(g.phase, "ready");
+  assert.equal(g.level.id, "level2");
+  assert.equal(g.player.x, LEVEL2.startX);
+  assert.equal(g.checkpoint.respawnX, LEVEL2.safeZones[0].respawnX);
+  g.start();
+  assert.equal(g.phase, "playing");
+  assert.equal(g.bottles.length, 0);
+});
+
+test("rollers never spawn on top of her at the gate", () => {
+  const g = new Game({ level: LEVEL2, seed: 1 });
+  g.start();
+  g.player.x = LEVEL2.hazard.rollers[0].gateX;
+  g.gates[0].nextAt = g.time + 0.01;
+  for (let t = 0; t < 0.3; t += DT) g.step({}, DT);
+  assert.ok(!g.rollers.some((r) => Math.abs(r.x - g.player.x) < 100));
+  assert.equal(g.phase, "playing");
+});

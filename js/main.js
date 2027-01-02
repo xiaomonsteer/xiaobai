@@ -1,31 +1,41 @@
 // Xiaobai — Phaser 3 entry. Scenes: Boot (textures) -> Game.
-// DOM overlay (card, hold buttons) stays in index.html for crisp touch UI;
-// the game world, rig, hazards and particles live in Phaser.
+// DOM overlay (card, hold/jump buttons) stays in index.html for crisp
+// touch UI; the game world, rig, hazards and particles live in Phaser.
 // Architecture: levels.js (data) + logic.js (pure sim) + rig.js (character)
 // + art/* (painted textures) + sound.js + input.js. See ARCHITECTURE.md.
+//
+// Flow: Level 1 (bottle street, stop-and-go) -> win celebration -> the
+// big-mouth monster lunges in and swallows her (skippable cutscene) ->
+// Level 2 card -> inside the intestines (jump the rolling food + acid)
+// -> sneeze exit -> Again restarts the whole game at Level 1.
 
 import { Game } from "./logic.js";
-import { LEVEL1 } from "./levels.js";
+import { LEVEL1, LEVEL2 } from "./levels.js";
 import { XiaobaiRig, loadPartTextures } from "./rig.js";
 import { paintBackground } from "./art/background.js";
+import { paintIntestine } from "./art/intestine.js";
 import { paintAirship, paintPropeller, paintPoop, paintSplat, paintFly } from "./art/airship.js";
+import {
+  paintMonsterBody, paintMonsterHeadTop, paintMonsterJaw,
+  paintGulpBulge, paintBurpBubble, MONSTER_HINGE,
+} from "./art/monster.js";
+import { paintMeatball, paintChili, paintCorn, paintAcid } from "./art/food.js";
 import { SoundBank } from "./sound.js";
 import { Input } from "./input.js";
 
-const level = LEVEL1;
 const sound = new SoundBank();
 const $ = (id) => document.getElementById(id);
 const els = {
   frame: $("frame"), overlay: $("overlay"), cardEmoji: $("card-emoji"),
   cardTitle: $("card-title"), cardHint: $("card-hint"), cardBtn: $("card-btn"),
-  tryEl: $("try"), soundBtn: $("btn-sound"),
+  tryEl: $("try"), soundBtn: $("btn-sound"), midHint: $("mid-hint"),
 };
 els.soundBtn.textContent = sound.muted ? "🔇" : "🔊";
 els.soundBtn.addEventListener("click", () => {
   els.soundBtn.textContent = sound.toggle() ? "🔇" : "🔊";
 });
 const input = new Input({
-  leftBtn: $("btn-left"), rightBtn: $("btn-right"),
+  leftBtn: $("btn-left"), rightBtn: $("btn-right"), jumpBtn: $("btn-jump"),
   onFirstTouch: () => { if (!sound.muted) sound.ensure(); },
 });
 
@@ -108,46 +118,68 @@ function makeEffectTextures(scene) {
     c.beginPath(); c.ellipse(32, 34, 27, 19, 0, Math.PI, 0); c.fill();
     c.strokeStyle = "rgba(51,32,22,0.8)"; c.lineWidth = 3; c.stroke();
   });
+  paint("bubble", 36, 36, (c) => {
+    c.beginPath(); c.arc(18, 18, 15, 0, 7);
+    c.fillStyle = "rgba(255,225,225,0.35)"; c.fill();
+    c.strokeStyle = "rgba(255,205,205,0.8)"; c.lineWidth = 2.2; c.stroke();
+    c.fillStyle = "rgba(255,255,255,0.9)";
+    c.beginPath(); c.arc(12, 12, 3.6, 0, 7); c.fill();
+  });
 }
 
 class BootScene extends Phaser.Scene {
   constructor() { super("boot"); }
   preload() { loadPartTextures(this); }
   create() {
-    if (!this.textures.exists("bg"))
-      this.textures.addCanvas("bg", paintBackground(level));
-    if (!this.textures.exists("airship")) {
-      this.textures.addCanvas("airship", paintAirship());
-      this.textures.addCanvas("propeller", paintPropeller());
-      this.textures.addCanvas("poop", paintPoop());
-      this.textures.addCanvas("splat", paintSplat());
-      this.textures.addCanvas("fly", paintFly());
-    }
+    const add = (key, cv) => {
+      if (!this.textures.exists(key)) this.textures.addCanvas(key, cv);
+    };
+    add("bg1", paintBackground(LEVEL1));
+    add("bg2", paintIntestine(LEVEL2));
+    add("airship", paintAirship());
+    add("propeller", paintPropeller());
+    add("poop", paintPoop());
+    add("splat", paintSplat());
+    add("fly", paintFly());
+    add("monsterBody", paintMonsterBody());
+    add("monsterHead", paintMonsterHeadTop());
+    add("monsterJaw", paintMonsterJaw());
+    add("gulp", paintGulpBulge());
+    add("burp", paintBurpBubble());
+    add("meatball", paintMeatball());
+    add("chili", paintChili());
+    add("corn", paintCorn());
+    add("acid", paintAcid());
     makeEffectTextures(this);
     this.scene.start("game");
   }
 }
 
+const ROLLER_SCALE = { meatball: 0.64, chili: 0.52, corn: 0.56 };
+
 class GameScene extends Phaser.Scene {
   constructor() { super("game"); }
 
   create() {
-    this.game_ = new Game({ seed: (Math.random() * 1e9) | 0, level });
+    this.level = LEVEL1;
+    this.game_ = new Game({ seed: (Math.random() * 1e9) | 0, level: LEVEL1 });
     this.acc = 0;
     this.time_ = 0;
     this.gaspT = 0;
     this.skidT = 0;
     this.cardTimer = null;
     this.lastStepPhase = 0;
+    this.uiState = "start"; // start|playing|cutscene|level2card|win2
+    this.cut = null;
+    this.acidBubbleT = 0;
 
-    const bg = this.add.image(0, 0, "bg").setOrigin(0, 0);
-    bg.setScale(level.world.w / bg.width, 720 / bg.height);
-    bg.setDepth(0);
+    this.bg = this.add.image(0, 0, "bg1").setOrigin(0, 0).setDepth(0);
+    this.peristalsis = this.add.graphics().setDepth(2);
 
-    this.neighbors = level.throwers.map(({ x }, i) => {
+    this.neighbors = LEVEL1.throwers.map(({ x }, i) => {
       const n = this.add.image(x + 6, 196, "neighbor");
       const sc = [0.31, 0.27, 0.29][i % 3];
-      n.setScale(i % 2 ? -sc : sc, sc); // varied size, mirrored
+      n.setScale(i % 2 ? -sc : sc, sc);
       if (i === 1) n.setTint(0xd8c2e8);
       if (i === 2) n.setTint(0xbfe0d8);
       n.setDepth(2);
@@ -156,24 +188,45 @@ class GameScene extends Phaser.Scene {
       return n;
     });
 
-    this.playerShadow = this.add.image(level.startX, level.world.groundY + 8, "shadow");
+    this.playerShadow = this.add.image(LEVEL1.startX, LEVEL1.world.groundY + 8, "shadow");
     this.playerShadow.setDepth(3); this.playerShadow.setScale(1.55, 1.25);
 
-    this.rig = new XiaobaiRig(this, level.startX, level.world.groundY);
-    this.rig.groundY = level.world.groundY;
+    this.rig = new XiaobaiRig(this, LEVEL1.startX, LEVEL1.world.groundY);
+    this.rig.groundY = LEVEL1.world.groundY;
     this.rig.root.setDepth(6);
 
     this.bottleSprites = new Map();
+    this.rollerSprites = new Map();
+    this.acidSprites = [];
     this.particles = [];
     this.decals = [];
     this.stinkT = 0;
-    // Airship (envelope+gondola+pilot texture, spinning propeller behind).
+
+    // Airship (Level 1).
     this.shipProp = this.add.image(-182, 4, "propeller").setScale(0.8);
     this.shipImg = this.add.image(0, 0, "airship").setScale(0.8);
-    this.ship = this.add.container(-9999, level.hazard.airship.y,
+    this.ship = this.add.container(-9999, LEVEL1.hazard.airship.y,
                                    [this.shipProp, this.shipImg]);
     this.ship.setDepth(5);
-    // Poop-on-head tableau pieces (shown on a poop hit).
+
+    // Big-mouth monster (swallow cutscene). Container origin: ground under
+    // its centre; layers are 640x600 at scale 0.92, jaw pivots on the hinge.
+    const MS = 0.92;
+    this.monsterScale = MS;
+    const layerY = -300 * MS;
+    this.monsterBody = this.add.image(0, layerY, "monsterBody").setScale(MS);
+    this.gulpBulge = this.add.image(0, 0, "gulp").setScale(0.9).setVisible(false);
+    this.monsterJaw = this.add.image(
+      (MONSTER_HINGE.x - 320) * MS, layerY + (MONSTER_HINGE.y - 300) * MS, "monsterJaw");
+    this.monsterJaw.setOrigin(MONSTER_HINGE.x / 640, MONSTER_HINGE.y / 600);
+    this.monsterJaw.setScale(MS);
+    this.monsterHead = this.add.image(0, layerY, "monsterHead").setScale(MS);
+    this.monster = this.add.container(-9999, LEVEL1.world.groundY,
+      [this.monsterBody, this.gulpBulge, this.monsterJaw, this.monsterHead]);
+    this.monster.setDepth(8).setVisible(false);
+    this.burpBubble = this.add.image(0, 0, "burp").setDepth(10).setVisible(false);
+
+    // Poop-on-head tableau pieces.
     this.poopHead = this.add.image(0, 0, "poop").setDepth(9).setVisible(false);
     this.poopHead.setScale(0.95);
     this.headFlies = [0, 1, 2].map(() =>
@@ -185,21 +238,100 @@ class GameScene extends Phaser.Scene {
     });
     this.bump = this.add.image(0, 0, "bump").setDepth(8).setVisible(false);
 
-    this.cameras.main.setBounds(0, 0, level.world.w, level.world.h);
+    // Fade-to-black for the swallow -> Level 2 handover.
+    this.fade = this.add.rectangle(0, 0, 4000, 2000, 0x14060c)
+      .setOrigin(0, 0).setScrollFactor(0).setDepth(50).setAlpha(0);
+
+    this.cameras.main.setBounds(0, 0, LEVEL1.world.w, LEVEL1.world.h);
     this.fitCamera();
     this.scale.on("resize", () => this.fitCamera());
 
     els.cardBtn.onclick = () => this.startRun();
-    this.showCard("🍺", "Run!", "Hold ▶", "Start");
+    // Skip the swallow cutscene on a fresh tap/key (not the held run key).
+    const skip = () => { if (this.cut && this.cut.t > 0.3) this.finishCutscene(); };
+    window.addEventListener("keydown", (e) => { if (!e.repeat) skip(); });
+    els.frame.addEventListener("pointerdown", skip);
+
+    // Debug hooks (not in UI): ?level=2 starts at the Level 2 card.
+    const params = new URLSearchParams(location.search);
+    if (params.get("level") === "2") {
+      this.setupLevel(LEVEL2);
+      this.uiState = "level2card";
+      this.showCard("🌀", "Level 2", "Jump!", "Go");
+    } else {
+      this.setupLevel(LEVEL1);
+      this.showCard("🍺", "Run!", "Hold ▶", "Start");
+    }
     window.__xiaobai = {
-      snapshot: () => this.game_.snapshot(),
+      snapshot: () => ({
+        ...this.game_.snapshot(),
+        ui: this.uiState,
+        cut: this.cut ? this.cut.stage : null,
+        monsterX: this.monster.visible ? Math.round(this.monster.x) : null,
+      }),
       scene: this,
+      startLevel2: () => {
+        this.setupLevel(LEVEL2);
+        this.uiState = "level2card";
+        this.showCard("🌀", "Level 2", "Jump!", "Go");
+      },
+      skipCutscene: () => { if (this.cut) this.finishCutscene(); },
     };
   }
 
   fitCamera() {
     const cam = this.cameras.main;
-    cam.setZoom(this.scale.height / level.world.h);
+    cam.setZoom(this.scale.height / this.level.world.h);
+  }
+
+  // Swap the whole stage to a level: background, camera bounds, landmarks,
+  // acid sprites, hints. Logic state resets via game.loadLevel.
+  setupLevel(level) {
+    this.level = level;
+    this.game_.loadLevel(level);
+    this.cut = null;
+    this.bg.setTexture(level.id === "level2" ? "bg2" : "bg1");
+    this.bg.setScale(level.world.w / this.bg.width, 720 / this.bg.height);
+    this.cameras.main.setBounds(0, 0, level.world.w, level.world.h);
+    this.cameras.main.scrollX = 0;
+    this.fitCamera();
+    const isL1 = level.id === "level1";
+    this.neighbors.forEach((n) => n.setVisible(isL1));
+    this.ship.setVisible(false);
+    this.monster.setVisible(false);
+    this.burpBubble.setVisible(false);
+    this.rig.root.setVisible(true);
+    this.rig.groundY = level.world.groundY;
+    this.rig.root.x = level.startX;
+    els.midHint.innerHTML = isL1 ? "◀&nbsp;hold&nbsp;▶" : "hold&nbsp;▶&nbsp;+&nbsp;Jump!";
+    // Acid puddle sprites (Level 2).
+    for (const s of this.acidSprites) s.destroy();
+    this.acidSprites = (level.hazard.acid || []).map((pool) => {
+      const im = this.add.image((pool.x0 + pool.x1) / 2, level.world.groundY + 12, "acid");
+      im.setScale((pool.x1 - pool.x0 + 64) / 240, 0.58);
+      im.setDepth(3);
+      return im;
+    });
+    this.clearHazards();
+    this.hideTableau();
+  }
+
+  clearHazards() {
+    for (const [, spr] of this.bottleSprites) this.destroyHazardSprite(spr);
+    this.bottleSprites.clear();
+    for (const [, spr] of this.rollerSprites) {
+      spr.img.destroy(); spr.shadow.destroy();
+    }
+    this.rollerSprites.clear();
+    for (const d of this.decals) d.im.destroy();
+    this.decals = [];
+  }
+
+  hideTableau() {
+    this.bump.setVisible(false);
+    this.poopHead.setVisible(false);
+    this.headFlies.forEach((f) => f.setVisible(false));
+    this.stars.forEach((s) => s.setVisible(false));
   }
 
   showCard(emoji, title, hint, btn) {
@@ -208,7 +340,6 @@ class GameScene extends Phaser.Scene {
     els.cardHint.innerHTML = hint;
     els.cardBtn.textContent = btn;
     els.overlay.classList.remove("hidden");
-    // restart pop animation
     const card = $("card");
     card.style.animation = "none"; void card.offsetWidth; card.style.animation = "";
   }
@@ -217,20 +348,16 @@ class GameScene extends Phaser.Scene {
   startRun() {
     if (!sound.muted) sound.ensure();
     sound.pop();
-    // Retry after a hit resumes at the last safe spot (checkpoint);
-    // Start / Again is a full restart from home.
+    if (this.uiState === "win2") this.setupLevel(LEVEL1); // Again: full game
+    // Retry after a hit resumes at the last safe spot (checkpoint, same
+    // level); Start / Go / Again is a full restart of the current level.
     if (this.game_.phase === "hit") this.game_.retry();
     else this.game_.start();
+    this.uiState = "playing";
     els.tryEl.textContent = "Try " + this.game_.attempt;
     this.hideCard();
-    this.bump.setVisible(false);
-    this.poopHead.setVisible(false);
-    this.headFlies.forEach((f) => f.setVisible(false));
-    this.stars.forEach((s) => s.setVisible(false));
-    for (const [, spr] of this.bottleSprites) this.destroyHazardSprite(spr);
-    this.bottleSprites.clear();
-    for (const d of this.decals) d.im.destroy();
-    this.decals = [];
+    this.hideTableau();
+    this.clearHazards();
   }
 
   destroyHazardSprite(spr) {
@@ -261,15 +388,140 @@ class GameScene extends Phaser.Scene {
     }
   }
 
+  confettiAt(x, y, n = 40) {
+    this.burst(x, y, "confetti", n, {
+      speed: 280, up: 260, scale: 0.9, grav: 520, life: 1.5,
+      tints: [0xe4573d, 0xf4c95d, 0x2bb3a3, 0xe4578a, 0x7fb2c9],
+    });
+  }
+
+  // ---- swallow cutscene -------------------------------------------------
+  startCutscene() {
+    this.uiState = "cutscene";
+    this.cut = { t: 0, stage: "celebrate", px: this.game_.player.x, flags: {} };
+    sound.win();
+    this.confettiAt(this.cut.px, this.level.world.groundY - 240, 46);
+  }
+
+  finishCutscene() {
+    if (!this.cut) return;
+    this.cut = null;
+    this.fade.setAlpha(0);
+    this.setupLevel(LEVEL2);
+    this.uiState = "level2card";
+    this.showCard("🌀", "Level 2", "Jump!", "Go");
+  }
+
+  // Timeline (seconds): celebrate bounces, monster lunges in roaring,
+  // chomp swallow, gulp bulge down the throat, belly pat + burp, fade.
+  updateCutscene(dt) {
+    const cut = this.cut;
+    if (!cut) return;
+    cut.t += dt;
+    const t = cut.t;
+    const gy = this.level.world.groundY;
+    const px = cut.px;
+    const F = cut.flags;
+    const once = (key, at, fn) => { if (t >= at && !F[key]) { F[key] = true; fn(); } };
+
+    once("conf2", 0.55, () => this.confettiAt(px, gy - 250, 30));
+    once("conf3", 1.1, () => this.confettiAt(px, gy - 240, 30));
+
+    // Monster entrance: slides in from the right, jaw opening, roaring.
+    once("enter", 1.65, () => {
+      cut.stage = "monster";
+      this.monster.setVisible(true);
+      this.monster.x = px + 700;
+      this.monster.y = gy;
+      sound.roar();
+      this.cameras.main.shake(320, 0.004);
+    });
+    if (t >= 1.65 && t < 2.45) {
+      const k = (t - 1.65) / 0.8;
+      const e = 1 - Math.pow(1 - k, 3);
+      this.monster.x = px + 700 - e * 230; // stops at px+470, looming
+      this.monsterJaw.rotation = 0.34 - e * 0.72; // jaw drops open (front is left of hinge)
+      this.monsterHead.rotation = -e * 0.05;
+      this.gaspT = 0.3;
+    }
+    // Lunge + chomp: mouth engulfs her, jaw snaps shut.
+    once("lunge", 2.45, () => { cut.stage = "lunge"; sound.roar(); });
+    if (t >= 2.45 && t < 2.78) {
+      const k = (t - 2.45) / 0.33;
+      const e = k * k;
+      this.monster.x = px + 470 - e * 392; // mouth centre lands on her
+      this.monster.y = gy - Math.sin(k * Math.PI) * 26;
+      this.monsterJaw.rotation = -0.38 - Math.sin(k * Math.PI) * 0.08;
+    }
+    once("chomp", 2.78, () => {
+      cut.stage = "swallowed";
+      this.monster.x = px + 78;
+      this.monster.y = gy;
+      this.monsterJaw.rotation = 0.34;
+      this.rig.root.setVisible(false); // gulped whole
+      this.playerShadow.setVisible(false);
+      sound.chomp();
+      this.cameras.main.shake(260, 0.007);
+      this.burst(px, gy - 250, "sweat", 8,
+                 { speed: 200, up: 120, scale: 0.9, grav: 500, life: 0.7 });
+      this.burst(px - 30, gy - 190, "bubble", 6,
+                 { speed: 120, up: 90, scale: 0.9, grav: 260, life: 0.8 });
+    });
+    // Gulp: bulge travels mouth -> throat -> belly.
+    once("gulp", 3.05, () => {
+      cut.stage = "gulp";
+      sound.gulp();
+      this.gulpBulge.setVisible(true);
+    });
+    if (t >= 3.05 && t < 3.95) {
+      const k = (t - 3.05) / 0.9;
+      const e = k * k * (3 - 2 * k);
+      // container-local: mouth (-46,-258) -> belly (96,-168)
+      this.gulpBulge.x = -46 + e * 142;
+      this.gulpBulge.y = -258 + e * 90 + Math.sin(k * Math.PI) * 16;
+      const s = 0.75 + Math.sin(k * Math.PI) * 0.45;
+      this.gulpBulge.setScale(s, s * 0.92);
+      this.monsterJaw.rotation = 0.34 + Math.sin(k * Math.PI * 2) * 0.035;
+    }
+    once("gulpDone", 3.95, () => this.gulpBulge.setVisible(false));
+    // Belly pat (squash bounce) + burp bubble.
+    if (t >= 3.95 && t < 4.55) {
+      const k = (t - 3.95) / 0.6;
+      const bounce = Math.sin(k * Math.PI * 2) * (1 - k);
+      this.monster.setScale(1 + bounce * 0.045, 1 - bounce * 0.055);
+      this.monsterHead.rotation = Math.sin(k * Math.PI) * 0.06;
+    }
+    once("burp", 4.25, () => {
+      cut.stage = "burp";
+      sound.burp();
+      this.burpBubble.setVisible(true).setScale(0.4).setAlpha(0.95);
+      this.burpBubble.setPosition(px - 60, gy - 300);
+    });
+    if (t >= 4.25 && t < 5.15) {
+      const k = (t - 4.25) / 0.9;
+      this.burpBubble.y -= dt * 96;
+      this.burpBubble.x -= dt * 44;
+      this.burpBubble.setScale(0.4 + k * 0.85);
+      this.burpBubble.setAlpha(0.95 * (1 - k * 0.75));
+    }
+    // Fade to black, hand over to Level 2.
+    if (t >= 4.75) {
+      cut.stage = "fade";
+      this.fade.setAlpha(Math.min(1, (t - 4.75) / 0.55));
+    }
+    if (t >= 5.35) this.finishCutscene();
+  }
+
   onEvent(ev) {
     const g = this.game_;
+    const gy = this.level.world.groundY;
     if (ev.type === "spawn") {
       const b = ev.bottle;
       const isPoop = b.kind === "poop";
       const img = this.add.image(b.x, b.y,
         isPoop ? "poop" : b.kind === "green" ? "bottleGreen" : "bottleAmber");
       img.setScale(isPoop ? 0.78 : 0.37); img.setDepth(7);
-      const shadow = this.add.image(b.x, level.world.groundY + 6, "shadow");
+      const shadow = this.add.image(b.x, gy + 6, "shadow");
       shadow.setDepth(3);
       const ghosts = isPoop ? [] : [0.16, 0.08].map((a) => {
         const gh = this.add.image(b.x, b.y - 30, img.texture.key);
@@ -288,19 +540,38 @@ class GameScene extends Phaser.Scene {
           Math.abs(n.userData.x - b.x) < Math.abs(best.userData.x - b.x) ? n : best);
         nb.userData.shake = 0.45;
       }
+    } else if (ev.type === "spawnRoller") {
+      const r = ev.roller;
+      const img = this.add.image(r.x, r.y, r.kind).setDepth(7);
+      img.setScale(ROLLER_SCALE[r.kind] || 0.5);
+      const shadow = this.add.image(r.x, gy + 8, "shadow").setDepth(3);
+      shadow.setScale(1.15, 0.95); shadow.setAlpha(0.8);
+      this.rollerSprites.set(r.id, { img, shadow });
+    } else if (ev.type === "rollerGone") {
+      const spr = this.rollerSprites.get(ev.roller.id);
+      if (spr) { spr.img.destroy(); spr.shadow.destroy(); this.rollerSprites.delete(ev.roller.id); }
+      this.burst(ev.x, gy - 16, "bubble", 5,
+                 { speed: 80, up: 90, scale: 0.8, grav: -40, life: 0.8 });
+    } else if (ev.type === "jump") {
+      sound.jump();
+      this.burst(ev.x, gy - 4, "dust", 5,
+                 { speed: 90, up: 26, scale: 0.85, grav: 120, life: 0.55, depth: 4 });
+    } else if (ev.type === "land") {
+      sound.land();
+      this.burst(ev.x, gy - 4, "dust", 7,
+                 { speed: 120, up: 34, scale: 0.9, grav: 140, life: 0.6, depth: 4 });
     } else if (ev.type === "splat") {
       const b = ev.bottle;
       sound.stopWhistle(b.id);
       const near = Math.abs(b.x - g.player.x) < 200;
       sound.splat(near);
-      const decal = this.add.image(b.x, level.world.groundY + 4, "splat");
+      const decal = this.add.image(b.x, gy + 4, "splat");
       decal.setDepth(3); decal.setScale(0.95);
       this.decals.push({ im: decal, life: 0, maxLife: 5 });
-      this.burst(b.x, level.world.groundY - 10, "dust", 9,
+      this.burst(b.x, gy - 10, "dust", 9,
                  { speed: 170, up: 150, scale: 0.85, grav: 620,
                    tints: [0x8a5a30, 0x7a4a26, 0xa5764a] });
-      // smell wisps rising off the splat
-      this.burst(b.x, level.world.groundY - 26, "dust", 4,
+      this.burst(b.x, gy - 26, "dust", 4,
                  { speed: 26, up: 66, scale: 0.8, grav: -60, life: 1.4,
                    tints: [0x9fc46a, 0xb8d488] });
       if (near) this.cameras.main.shake(90, 0.0024);
@@ -308,7 +579,7 @@ class GameScene extends Phaser.Scene {
       if (spr) { this.destroyHazardSprite(spr); this.bottleSprites.delete(b.id); }
     } else if (ev.type === "checkpoint") {
       sound.pop();
-      this.burst(ev.x, level.world.groundY - 150, "confetti", 12, {
+      this.burst(ev.x, gy - 150, "confetti", 12, {
         speed: 150, up: 170, scale: 0.7, grav: 460, life: 0.9,
         tints: [0xf4c95d, 0x2bb3a3, 0xe4578a],
       });
@@ -317,42 +588,65 @@ class GameScene extends Phaser.Scene {
       sound.stopWhistle(b.id);
       const near = Math.abs(b.x - g.player.x) < 190;
       sound.shatter(near);
-      this.burst(b.x, level.world.groundY - 8, "shard", 11, { speed: 230, up: 190, scale: 0.75 });
-      this.burst(b.x, level.world.groundY - 12, "foam", 8, { speed: 130, up: 170, scale: 0.8, grav: 560 });
+      this.burst(b.x, gy - 8, "shard", 11, { speed: 230, up: 190, scale: 0.75 });
+      this.burst(b.x, gy - 12, "foam", 8, { speed: 130, up: 170, scale: 0.8, grav: 560 });
       if (near) this.cameras.main.shake(90, 0.0022);
       const spr = this.bottleSprites.get(b.id);
       if (spr) { this.destroyHazardSprite(spr); this.bottleSprites.delete(b.id); }
     } else if (ev.type === "nearmiss") {
       sound.whoosh();
       this.gaspT = 0.55;
-      this.burst(g.player.x + 26, level.world.groundY - 252, "sweat", 3,
+      this.burst(g.player.x + 26, gy - 252 - g.player.yOff, "sweat", 3,
                  { speed: 90, up: 60, scale: 0.8, grav: 420, life: 0.55 });
     } else if (ev.type === "hit") {
-      sound.stopWhistle(ev.bottle.id);
-      const isPoop = ev.kind === "poop";
-      if (isPoop) { sound.splat(true); sound.bonk(); } else sound.bonk();
+      if (ev.bottle) sound.stopWhistle(ev.bottle.id);
+      const kind = ev.kind;
+      const isPoop = kind === "poop";
+      const isAcid = kind === "acid";
+      const isRoller = ["meatball", "chili", "corn"].includes(kind);
+      if (isPoop) { sound.splat(true); sound.bonk(); }
+      else if (isAcid) { sound.acidSizzle(); sound.bonk(); }
+      else if (isRoller) { sound.squish(); sound.bonk(); }
+      else sound.bonk();
       this.cameras.main.shake(240, 0.006);
-      this.burst(ev.x, level.world.groundY - 258, "star", 7,
+      this.burst(ev.x, gy - 258, "star", 7,
                  { speed: 210, up: 150, scale: 0.9, life: 0.9 });
       if (isPoop)
-        this.burst(ev.x, level.world.groundY - 250, "dust", 10,
+        this.burst(ev.x, gy - 250, "dust", 10,
                    { speed: 190, up: 170, scale: 0.85, grav: 640,
                      tints: [0x8a5a30, 0x7a4a26, 0x9fc46a] });
-      const spr = this.bottleSprites.get(ev.bottle.id);
+      if (isAcid)
+        this.burst(ev.x, gy - 30, "bubble", 14,
+                   { speed: 170, up: 210, scale: 0.95, grav: 420, life: 0.95,
+                     tints: [0x7ec850, 0xb8e878, 0x5da83c] });
+      if (isRoller)
+        this.burst(ev.x, gy - 70, "dust", 10,
+                   { speed: 200, up: 170, scale: 0.9, grav: 620,
+                     tints: [0xf4c95d, 0xe4573d, 0xa85a34] });
+      const spr = ev.bottle && this.bottleSprites.get(ev.bottle.id);
       if (spr) { this.destroyHazardSprite(spr); this.bottleSprites.delete(ev.bottle.id); }
+      const rspr = ev.roller && this.rollerSprites.get(ev.roller.id);
+      if (rspr) { rspr.img.destroy(); rspr.shadow.destroy(); this.rollerSprites.delete(ev.roller.id); }
       const cp = g.checkpoint;
+      const title = isPoop || isAcid ? "Eww!" : "Ouch!";
+      const hint = cp.name === "porch" ? "Watch the shadows"
+        : isAcid ? "Jump!" : "Back to the " + cp.name;
       this.cardTimer = this.time.delayedCall(1150, () =>
-        this.showCard(isPoop ? "💩" : "💫", isPoop ? "Eww!" : "Ouch!",
-                      cp.name === "porch" ? "Watch the shadows" : "Back to the " + cp.name,
-                      "Retry"));
+        this.showCard(isPoop ? "💩" : isAcid ? "🧪" : "💫", title, hint, "Retry"));
     } else if (ev.type === "win") {
-      sound.win();
-      this.burst(g.player.x, level.world.groundY - 240, "confetti", 46, {
-        speed: 280, up: 260, scale: 0.9, grav: 520, life: 1.5,
-        tints: [0xe4573d, 0xf4c95d, 0x2bb3a3, 0xe4578a, 0x7fb2c9],
-      });
-      this.cardTimer = this.time.delayedCall(850, () =>
-        this.showCard("🎉", "You made it!", "Try " + g.attempt, "Again"));
+      if (this.level.id === "level1") {
+        this.startCutscene();
+      } else {
+        // Sneeze exit: burst of bubbles + confetti, then the card.
+        this.uiState = "win2";
+        sound.sneeze();
+        this.time.delayedCall(320, () => sound.win());
+        this.confettiAt(g.player.x, gy - 240, 46);
+        this.burst(g.player.x, gy - 200, "bubble", 18,
+                   { speed: 240, up: 200, scale: 1, grav: -60, life: 1.4 });
+        this.cardTimer = this.time.delayedCall(1050, () =>
+          this.showCard("🎉", "You made it!", "Try " + g.attempt, "Again"));
+      }
     }
   }
 
@@ -360,15 +654,17 @@ class GameScene extends Phaser.Scene {
     const dt = Math.min(0.05, deltaMs / 1000);
     this.time_ += dt;
     const g = this.game_;
+    const level = this.level;
+    const gy = level.world.groundY;
     const inp = input.read();
 
-    // Skid detection: releasing / reversing at speed.
     if (g.phase === "playing") {
       const want = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-      if (Math.abs(g.player.vx) > 185 && want !== Math.sign(g.player.vx) && this.skidT <= 0) {
+      if (Math.abs(g.player.vx) > 185 && want !== Math.sign(g.player.vx) &&
+          g.player.grounded && this.skidT <= 0) {
         this.skidT = 0.3;
         sound.skid();
-        this.burst(g.player.x, level.world.groundY - 4, "dust", 6,
+        this.burst(g.player.x, gy - 4, "dust", 6,
                    { speed: 110, up: 36, scale: 0.9, grav: 130, life: 0.6 });
       }
     }
@@ -382,20 +678,20 @@ class GameScene extends Phaser.Scene {
       this.acc -= step;
     }
     for (const ev of g.drainEvents()) this.onEvent(ev);
+    this.updateCutscene(dt);
 
     const p = g.player;
-    // Footsteps: dust + soft tap each stride crossing.
     if (g.phase === "playing" && p.moving) {
       const stride = Math.floor(p.runPhase * 2);
       if (stride !== this.lastStepPhase) {
         this.lastStepPhase = stride;
         sound.step();
-        this.burst(p.x - p.dir * 18, level.world.groundY - 3, "dust", 1,
+        this.burst(p.x - p.dir * 18, gy - 3, "dust", 1,
                    { speed: 55, up: 22, scale: 0.75, grav: 110, life: 0.5, depth: 4 });
       }
     }
 
-    // Bottle sprites + telegraph shadows.
+    // Falling hazard sprites + telegraph shadows.
     let bottleClose = false;
     for (const b of g.bottles) {
       const spr = this.bottleSprites.get(b.id);
@@ -408,12 +704,10 @@ class GameScene extends Phaser.Scene {
       });
       const spawnY = b.kind === "poop" ? level.hazard.airship.dropY
                                        : level.hazard.bottles.spawnY;
-      const hK = Phaser.Math.Clamp(
-        (b.y - spawnY) / (level.world.groundY - spawnY), 0, 1);
-      // Poop shadow leads the drift so the landing spot reads clearly.
+      const hK = Phaser.Math.Clamp((b.y - spawnY) / (gy - spawnY), 0, 1);
       const landX = b.x + (b.vx || 0) * Math.max(0,
-        (level.world.groundY - b.y) / Math.max(60, b.vy + 240));
-      spr.shadow.setPosition(b.kind === "poop" ? landX : b.x, level.world.groundY + 6);
+        (gy - b.y) / Math.max(60, b.vy + 240));
+      spr.shadow.setPosition(b.kind === "poop" ? landX : b.x, gy + 6);
       const shScale = b.kind === "poop" ? 1.25 : 1;
       spr.shadow.setScale((0.25 + hK * 0.85) * shScale, (0.5 + hK * 0.6) * shScale);
       spr.shadow.setAlpha(0.35 + hK * 0.65);
@@ -422,39 +716,89 @@ class GameScene extends Phaser.Scene {
         f.setPosition(b.x + Math.cos(a) * 34, b.y - 16 + Math.sin(a * 1.7) * 10);
         f.setFlipX(Math.cos(a) < 0);
       });
-      if (Math.abs(b.x - p.x) < 105 && b.y < level.world.groundY - 190) bottleClose = true;
+      if (Math.abs(b.x - p.x) < 105 && b.y < gy - 190) bottleClose = true;
     }
     if (bottleClose && g.phase === "playing") this.gaspT = Math.max(this.gaspT, 0.18);
 
-    // Neighbors bob + shake fist after a throw.
-    for (const n of this.neighbors) {
-      n.userData.shake = Math.max(0, n.userData.shake - dt);
-      const sh = n.userData.shake > 0 ? Math.sin(this.time_ * 42) * 4 : 0;
-      n.setPosition(n.userData.x + 6 + sh,
-                    n.userData.baseY + Math.sin(this.time_ * 2.2 + n.userData.x) * 3);
-      n.setRotation(sh * 0.012);
+    // Rolling food sprites.
+    for (const r of g.rollers) {
+      const spr = this.rollerSprites.get(r.id);
+      if (!spr) continue;
+      spr.img.setPosition(r.x, r.y);
+      spr.img.setRotation(r.rot);
+      spr.shadow.setPosition(r.x, gy + 8);
+      if (Math.abs(r.x - p.x) < 150 && g.phase === "playing")
+        this.gaspT = Math.max(this.gaspT, 0.15);
+    }
+
+    // Acid bubbles fizzing up (Level 2).
+    if (level.id === "level2") {
+      this.acidBubbleT -= dt;
+      if (this.acidBubbleT <= 0) {
+        this.acidBubbleT = 0.16;
+        for (const pool of level.hazard.acid) {
+          if (Math.abs((pool.x0 + pool.x1) / 2 - p.x) < 760)
+            this.burst(pool.x0 + Math.random() * (pool.x1 - pool.x0), gy - 6,
+                       "bubble", 1, { speed: 16, up: 74, scale: 0.75,
+                                      grav: -90, life: 1.1, depth: 4,
+                                      tints: [0xb8e878, 0x7ec850] });
+        }
+      }
+      // Peristalsis pulse: soft bands travelling along the tunnel walls.
+      const pg = this.peristalsis;
+      pg.clear();
+      const cam = this.cameras.main;
+      const viewW = this.scale.width / cam.zoom;
+      const x0 = Math.floor(cam.scrollX / 212) * 212 - 212;
+      for (let x = x0; x < cam.scrollX + viewW + 212; x += 212) {
+        const pulse = 0.5 + 0.5 * Math.sin(this.time_ * 2.6 - x * 0.012);
+        pg.fillStyle(0xffb0b8, 0.05 + pulse * 0.09);
+        pg.fillEllipse(x + 60, 96, 150 + pulse * 46, 210);
+        pg.fillEllipse(x + 60, gy + 44, 160 + pulse * 50, 130);
+        pg.fillStyle(0x5e1f2c, 0.05 + (1 - pulse) * 0.07);
+        pg.fillEllipse(x + 166, 330, 92, 430);
+      }
+    } else {
+      this.peristalsis.clear();
+    }
+
+    // Neighbors bob + shake fist after a throw (Level 1).
+    if (level.id === "level1") {
+      for (const n of this.neighbors) {
+        n.userData.shake = Math.max(0, n.userData.shake - dt);
+        const sh = n.userData.shake > 0 ? Math.sin(this.time_ * 42) * 4 : 0;
+        n.setPosition(n.userData.x + 6 + sh,
+                      n.userData.baseY + Math.sin(this.time_ * 2.2 + n.userData.x) * 3);
+        n.setRotation(sh * 0.012);
+      }
     }
 
     // Rig state.
     let state = "idle";
-    if (g.phase === "hit") state = "hit";
+    if (this.cut && this.cut.stage === "celebrate") state = "win";
+    else if (this.cut) state = "idle";
+    else if (g.phase === "hit") state = "hit";
     else if (g.phase === "win") state = "win";
+    else if (!p.grounded || p.crouchT > 0) state = "jump";
     else if (this.skidT > 0 && Math.abs(p.vx) > 60) state = "skid";
     else if (p.moving) state = "run";
     this.rig.root.x = p.x;
     this.rig.update({
       state, t: this.time_, phaseTime: g.phaseTime, runPhase: p.runPhase,
       vx: p.vx, dir: p.dir, gasp: this.gaspT > 0,
+      yOff: p.yOff, vy: p.vy, crouch: p.crouchT > 0,
     }, dt);
-    this.playerShadow.setPosition(
-      state === "hit" ? p.x - 95 : p.x, level.world.groundY + 8);
-    this.playerShadow.setScale(state === "hit" ? 2.3 : 1.55, 1.25);
-    this.playerShadow.setAlpha(state === "win" ? 0.75 : 1);
+    const swallowed = this.cut && this.cut.t >= 2.78;
+    this.playerShadow.setVisible(!swallowed);
+    this.playerShadow.setPosition(state === "hit" ? p.x - 95 : p.x, gy + 8);
+    const airK = Phaser.Math.Clamp(1 - p.yOff / 260, 0.45, 1);
+    this.playerShadow.setScale((state === "hit" ? 2.3 : 1.55) * airK, 1.25 * airK);
+    this.playerShadow.setAlpha(state === "win" ? 0.75 : 0.55 + airK * 0.45);
 
-    // Dizzy stars + bump once she is down. Fall head centre is design
-    // (-236,-58) x rig SCALE 0.46 = (-109,-27) game px from player origin.
+    // Dizzy stars + bump / poop head once she is down. Fall head centre is
+    // design (-236,-58) x rig SCALE 0.46 = (-109,-27) game px.
     if (g.phase === "hit" && g.phaseTime > 0.55) {
-      const hx = p.x - 109, hy = level.world.groundY - 27;
+      const hx = p.x - 109, hy = gy - 27;
       if (g.hitKind === "poop") {
         this.poopHead.setVisible(true)
           .setPosition(hx + 6, hy - 34).setRotation(-0.18);
@@ -482,8 +826,8 @@ class GameScene extends Phaser.Scene {
       });
     }
 
-    // Airship: bob, tilt, propeller, engine putter by proximity.
-    {
+    // Airship (Level 1 only).
+    if (level.id === "level1") {
       const ship = g.airship;
       if (ship.active) {
         this.ship.setVisible(true);
@@ -499,6 +843,9 @@ class GameScene extends Phaser.Scene {
         this.ship.setVisible(false);
         sound.airship(0);
       }
+    } else {
+      this.ship.setVisible(false);
+      sound.airship(0);
     }
 
     // Splat decals fade out.
@@ -523,12 +870,14 @@ class GameScene extends Phaser.Scene {
     }
 
     // Camera: full scene when wide, follow-crop when narrow/portrait.
+    // During the cutscene, frame her + the monster.
     const cam = this.cameras.main;
     const viewW = this.scale.width / cam.zoom;
+    const focusX = this.cut ? this.cut.px + 150 : p.x;
     if (viewW >= level.world.w - 4) {
       cam.scrollX = (level.world.w - viewW) / 2;
     } else {
-      const target = Phaser.Math.Clamp(p.x - viewW * 0.42, 0, level.world.w - viewW);
+      const target = Phaser.Math.Clamp(focusX - viewW * 0.42, 0, level.world.w - viewW);
       cam.scrollX += (target - cam.scrollX) * Math.min(1, dt * 6);
     }
     cam.scrollY = 0;

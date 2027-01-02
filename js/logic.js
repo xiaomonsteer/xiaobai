@@ -3,11 +3,14 @@
 // from levels.js data; Game takes a level so future levels reuse this engine.
 //
 // Hazards: falling bottles (pattern waves) + airship poop drops (lane grid
-// on a synced period). Both live in `bottles` (kind: green|amber|poop) so
-// rendering/collision share one path. Safe zones are checkpoints: retry()
-// resumes at the last one reached, at a hazard-clock offset with a fair
-// window opening; start() is always a full restart from home.
-import { LEVEL1 } from "./levels.js";
+// on a synced period) in Level 1; rolling food + acid puddles in Level 2.
+// Falling hazards live in `bottles` (kind: green|amber|poop) so rendering/
+// collision share one path. Safe zones are checkpoints: retry() resumes at
+// the last one reached, at a hazard-clock offset with a fair window
+// opening; start() is a full restart of the current level; loadLevel()
+// swaps the level data (the swallow cutscene hands over to Level 2).
+import { LEVEL1, LEVEL2 } from "./levels.js";
+export { LEVEL2 };
 
 export const WORLD = LEVEL1.world;
 export const START_X = LEVEL1.startX;
@@ -66,33 +69,53 @@ export class Game {
     this.resetRun(level.startX, 0);
   }
 
+  // Swap level data (Level 1 -> Level 2 after the swallow). Attempt count
+  // carries over; checkpoint resets to the new level's first safe zone.
+  loadLevel(level) {
+    this.level = level;
+    this.checkpoint = level.safeZones[0];
+    this.phase = "ready";
+    this.resetRun(level.startX, 0);
+  }
+
   resetRun(spawnX, timeOffset) {
     const hz = this.level.hazard.bottles;
     this.time = timeOffset;
     this.phaseTime = 0;
     this.player = {
       x: spawnX, vx: 0, dir: 1, runPhase: 0, moving: false,
+      yOff: 0, vy: 0, grounded: true, crouchT: 0, jumpBuffer: 0,
+      prevJump: false, landT: 0,
     };
     this.bottles = []; // all falling hazards (bottles + poop)
+    this.rollers = []; // rolling food (Level 2)
     this.events = [];
     this.bottleSeq = 0;
     this.rng = mulberry32(this.seed + this.attempt * 7919);
-    this.cycleJitter = this.makeJitter();
-    // Position the bottle spawner at the hazard-clock offset without
-    // retro-spawning anything already past.
-    this.cycle = Math.floor(timeOffset / hz.period);
-    this.spawnIdx = 0;
-    for (;;) {
-      const item = hz.pattern[this.spawnIdx];
-      const at = this.cycle * hz.period + item.t + this.cycleJitter[this.spawnIdx].dt;
-      if (at > timeOffset) break;
-      this.spawnIdx += 1;
-      if (this.spawnIdx >= hz.pattern.length) {
-        this.spawnIdx = 0;
-        this.cycle += 1;
-        this.cycleJitter = this.makeJitter();
+    this.cycleJitter = hz ? this.makeJitter() : [];
+    if (hz) {
+      // Position the bottle spawner at the hazard-clock offset without
+      // retro-spawning anything already past.
+      this.cycle = Math.floor(timeOffset / hz.period);
+      this.spawnIdx = 0;
+      for (;;) {
+        const item = hz.pattern[this.spawnIdx];
+        const at = this.cycle * hz.period + item.t + this.cycleJitter[this.spawnIdx].dt;
+        if (at > timeOffset) break;
+        this.spawnIdx += 1;
+        if (this.spawnIdx >= hz.pattern.length) {
+          this.spawnIdx = 0;
+          this.cycle += 1;
+          this.cycleJitter = this.makeJitter();
+        }
       }
     }
+    // Roller gates: first spawn at offset, then every period.
+    this.gates = (this.level.hazard.rollers || []).map((g) => {
+      let nextAt = g.offset;
+      while (nextAt <= timeOffset) nextAt += g.period;
+      return { ...g, nextAt, kindIdx: 0 };
+    });
     this.airship = airshipAt(timeOffset, this.level.hazard.airship);
     this.prevShipX = this.airship.x;
     this.prevShipPass = this.airship.pass;
@@ -140,6 +163,7 @@ export class Game {
         this.time += dt;
         this.stepAirship(false);
         this.stepHazards(dt, false);
+        this.stepRollers(dt, false);
       }
       return;
     }
@@ -147,9 +171,11 @@ export class Game {
     this.phaseTime += dt;
     this.stepPlayer(input, dt);
     this.stepCheckpoint();
-    this.stepSpawner();
+    if (this.level.hazard.bottles) this.stepSpawner();
     this.stepAirship(true);
     this.stepHazards(dt, true);
+    this.stepRollers(dt, true);
+    this.stepAcid();
     if (this.phase === "playing" && this.player.x >= this.level.goalX) {
       this.phase = "win";
       this.phaseTime = 0;
@@ -187,10 +213,117 @@ export class Game {
     p.x += p.vx * dt;
     if (p.x < this.level.minX) { p.x = this.level.minX; p.vx = Math.max(0, p.vx); }
     if (p.x > this.level.maxX) { p.x = this.level.maxX; p.vx = Math.min(0, p.vx); }
-    p.moving = Math.abs(p.vx) > 24;
+    p.moving = Math.abs(p.vx) > 24 && p.grounded;
     if (p.moving) {
       // Stride frequency follows speed so feet do not slide.
       p.runPhase += dt * (4.2 + Math.abs(p.vx) / this.level.player.maxSpeed * 5.4);
+    }
+    this.stepJump(input, dt);
+  }
+
+  // Jump: tap to hop. A short crouch anticipation (crouchTime) then launch;
+  // input buffering + the crouch make timing forgiving. Apex ~187px,
+  // airtime ~0.92s at full run: clears rollers and acid with room.
+  stepJump(input, dt) {
+    const p = this.player;
+    const P = this.level.player;
+    p.landT = Math.max(0, p.landT - dt);
+    if (input.jump && !p.prevJump) p.jumpBuffer = 0.14;
+    else p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
+    p.prevJump = !!input.jump;
+    if (p.grounded && p.jumpBuffer > 0 && p.crouchT <= 0) {
+      p.crouchT = P.crouchTime ?? 0.06;
+      p.jumpBuffer = 0;
+    }
+    if (p.crouchT > 0) {
+      p.crouchT -= dt;
+      if (p.crouchT <= 0 && p.grounded) {
+        p.grounded = false;
+        p.vy = P.jumpVel ?? 815;
+        p.yOff = Math.max(p.yOff, 0.01);
+        this.events.push({ type: "jump", x: p.x });
+      }
+    }
+    if (!p.grounded) {
+      p.vy -= (P.jumpGravity ?? 1780) * dt;
+      p.yOff += p.vy * dt;
+      if (p.yOff <= 0) {
+        p.yOff = 0;
+        p.grounded = true;
+        p.landT = 0.16;
+        this.events.push({ type: "land", x: p.x, vy: p.vy });
+        p.vy = 0;
+      }
+    }
+  }
+
+  // Rolling food gates (Level 2). A roller spawns at the gate, trundles
+  // left across its stretch, despawns before the left safe zone. Spawning
+  // is delayed if she is standing at the gate (no pop-in on her head) and
+  // skipped once she is past the gate into the next safe zone.
+  stepRollers(dt, canHit) {
+    const p = this.player;
+    const groundY = this.level.world.groundY;
+    if (canHit) {
+      for (const gate of this.gates) {
+        while (this.time >= gate.nextAt) {
+          if (p.x > gate.gateX + 70) { gate.nextAt += gate.period; continue; }
+          if (Math.abs(p.x - gate.gateX) < 175) { gate.nextAt = this.time + 0.4; break; }
+          const kind = gate.kinds[gate.kindIdx % gate.kinds.length];
+          gate.kindIdx += 1;
+          const r = kind === "meatball" ? 47 : kind === "corn" ? 41 : 35;
+          const roller = {
+            id: ++this.bottleSeq, kind, r,
+            x: gate.gateX, y: groundY - r, vx: -gate.speed,
+            rot: 0, minX: gate.minX, nearMissed: false,
+          };
+          this.rollers.push(roller);
+          this.events.push({ type: "spawnRoller", roller });
+          gate.nextAt += gate.period;
+        }
+      }
+    }
+    for (const r of this.rollers) {
+      r.x += r.vx * dt;
+      r.rot += (r.vx / r.r) * dt;
+      if (canHit && this.phase === "playing") {
+        const dx = Math.abs(r.x - p.x);
+        if (dx < r.r + 16 && p.yOff < r.r * 0.95) {
+          p.yOff = 0; p.vy = 0; p.grounded = true;
+          this.phase = "hit";
+          this.phaseTime = 0;
+          this.hitKind = r.kind;
+          this.events.push({ type: "hit", bottle: r, roller: r, x: p.x, kind: r.kind });
+          continue;
+        }
+        if (!r.nearMissed && r.x < p.x - 10 && p.yOff > r.r) {
+          r.nearMissed = true;
+          this.nearMisses += 1;
+          this.events.push({ type: "nearmiss", bottle: r, roller: r });
+        }
+      }
+      if (r.x <= r.minX) {
+        r.dead = true;
+        this.events.push({ type: "rollerGone", roller: r, x: r.x });
+      }
+    }
+    this.rollers = this.rollers.filter((r) => !r.dead);
+  }
+
+  // Acid puddles: feet in the goo while low = dizzy fail.
+  stepAcid() {
+    if (this.phase !== "playing") return;
+    const p = this.player;
+    for (const pool of this.level.hazard.acid || []) {
+      if (p.x > pool.x0 + 12 && p.x < pool.x1 - 12 && p.yOff < 24) {
+        p.yOff = 0; p.vy = 0; p.grounded = true;
+        this.phase = "hit";
+        this.phaseTime = 0;
+        this.hitKind = "acid";
+        this.events.push({ type: "hit", bottle: { id: -1, kind: "acid" },
+                           x: p.x, kind: "acid", pool });
+        return;
+      }
     }
   }
 
@@ -223,6 +356,7 @@ export class Game {
 
   stepAirship(canDrop) {
     const air = this.level.hazard.airship;
+    if (!air) { this.airship = airshipAt(this.time, null); return; }
     const ship = airshipAt(this.time, air);
     if (canDrop && ship.active && ship.pass === this.prevShipPass) {
       const off = ship.pass % 2 ? air.laneOffsetAlt : 0;
@@ -250,7 +384,8 @@ export class Game {
   }
 
   stepHazards(dt, canHit) {
-    const headTop = this.level.world.groundY - this.level.player.height;
+    const headTop = this.level.world.groundY - this.level.player.height
+      - this.player.yOff;
     const p = this.player;
     for (const b of this.bottles) {
       b.vy += b.gravity * dt;
@@ -297,12 +432,16 @@ export class Game {
 
   snapshot() {
     return {
+      level: this.level.id,
       phase: this.phase,
       time: Math.round(this.time * 100) / 100,
       attempt: this.attempt,
       x: Math.round(this.player.x),
       vx: Math.round(this.player.vx),
       bottles: this.bottles.length,
+      rollers: this.rollers.length,
+      yOff: Math.round(this.player.yOff),
+      grounded: this.player.grounded,
       nearMisses: this.nearMisses,
       checkpoint: this.checkpoint.name,
       checkpointX: this.checkpoint.respawnX,

@@ -488,6 +488,33 @@ const POSES = {
     hem: [P(-82, -190), P(-42, -178), P(2, -174), P(46, -180), P(86, -196)],
     skirtLag: 0,
   },
+  jumpCrouch: {
+    pelvis: P(-6, -238), chest: P(26, -344), neck: P(40, -386), head: P(52, -438), headAng: -0.05,
+    shN: P(58, -376), elN: P(16, -316), wrN: P(-34, -268), handN: 2.2, fistN: 0.35,
+    shF: P(6, -380), elF: P(-40, -326), wrF: P(-84, -282), handF: 2.5, fistF: 0.35,
+    hipN: P(8, -242), kneeN: P(58, -138), ankN: P(26, -28), footN: 0,
+    hipF: P(-18, -240), kneeF: P(-38, -140), ankF: P(-42, -30), footF: 0.08,
+    hem: [P(-88, -182), P(-44, -168), P(0, -164), P(46, -170), P(88, -188)],
+    skirtLag: 6,
+  },
+  jumpRise: {
+    pelvis: P(2, -316), chest: P(34, -430), neck: P(50, -472), head: P(64, -524), headAng: -0.14,
+    shN: P(66, -462), elN: P(116, -516), wrN: P(138, -592), handN: -1.2, fistN: 0.12,
+    shF: P(14, -466), elF: P(-44, -508), wrF: P(-70, -580), handF: -1.9, fistF: 0.12,
+    hipN: P(16, -320), kneeN: P(96, -252), ankN: P(44, -150), footN: 0.85,
+    hipF: P(-12, -316), kneeF: P(-40, -200), ankF: P(-88, -96), footF: 1.25,
+    hem: [P(-96, -238), P(-50, -216), P(0, -208), P(52, -212), P(100, -230)],
+    skirtLag: 22,
+  },
+  jumpFall: {
+    pelvis: P(2, -304), chest: P(38, -416), neck: P(56, -458), head: P(72, -508), headAng: 0.08,
+    shN: P(72, -448), elN: P(132, -424), wrN: P(178, -470), handN: -0.5, fistN: 0.15,
+    shF: P(22, -452), elF: P(-42, -430), wrF: P(-92, -472), handF: -2.6, fistF: 0.15,
+    hipN: P(16, -308), kneeN: P(52, -196), ankN: P(38, -74), footN: 0.55,
+    hipF: P(-12, -304), kneeF: P(-16, -192), ankF: P(-48, -82), footF: 0.7,
+    hem: [P(-94, -230), P(-48, -208), P(2, -200), P(54, -204), P(102, -222)],
+    skirtLag: 16,
+  },
   winJump: {
     pelvis: P(4, -336), chest: P(-4, -452), neck: P(-4, -496), head: P(-2, -548), headAng: -0.2,
     shN: P(24, -488), elN: P(64, -562), wrN: P(84, -640), handN: -1.3, fistN: 0.1,
@@ -642,6 +669,7 @@ function drawHairMass(g, q, state, t, speedK, hairLag, phaseTime) {
     skid: { a: [100, 112, 124, 136, 150], l: [160, 200, 205, 180, 135], bk: 0.8, sc: 14, f: 6, amp: 3 },
     win:  { a: [112, 124, 136, 148, 160], l: [170, 210, 205, 180, 135], bk: 0.8, sc: 14, f: 5, amp: 3 },
     hit:  { a: [60, 76, 92, 108, 126], l: [145, 185, 190, 170, 130], bk: 0.9, sc: 14, f: 8, amp: 3 },
+    jump: { a: [118, 130, 142, 154, 166], l: [165, 205, 200, 175, 132], bk: 0.7, sc: 15, f: 7, amp: 3 },
   };
   const S = SET[state] || SET.idle;
   const bows = [4, 10, 16, 16, 10];
@@ -945,6 +973,14 @@ export class XiaobaiRig {
       const speedK = Math.min(1, Math.abs(vx) / 362);
       if (speedK < 0.85) pose = morphPose(POSES.idle, pose, 0.45 + 0.55 * speedK);
       expr = gasp ? "gasp" : "run";
+    } else if (state === "jump") {
+      if (input.crouch) pose = clonePose(POSES.jumpCrouch);
+      else {
+        // rise -> apex -> fall by vertical velocity
+        const k = Math.max(0, Math.min(1, 0.5 - (input.vy || 0) / 1500));
+        pose = morphPose(POSES.jumpRise, POSES.jumpFall, smooth(k));
+      }
+      expr = (input.vy || 0) > 120 ? "gasp" : "run";
     } else if (state === "skid") {
       pose = clonePose(POSES.skid);
       const w = Math.sin(t * 16);
@@ -982,7 +1018,7 @@ export class XiaobaiRig {
     const { state, t, vx, dir: facing } = input;
     const target = this.targetPose(input);
     // longer legs: upper body rises, ankles stay planted (hit/fall exempt)
-    const lift = state === "hit" ? 0 : state === "skid" ? 10 : 15;
+    const lift = state === "hit" || state === "jump" ? 0 : state === "skid" ? 10 : 15;
     if (lift) {
       for (const k of ["pelvis","chest","neck","head","shN","elN","wrN","shF","elF","wrF","hipN","hipF"])
         target[k] = { x: target[k].x, y: target[k].y - lift };
@@ -994,12 +1030,12 @@ export class XiaobaiRig {
     this.prevVx = vx;
     this.hairLag += ((accel * 0.00022) - this.hairLag) * Math.min(1, dt * 6);
 
-    const rate = state === "run" ? 34 : state === "hit" ? 26 : 20;
+    const rate = state === "run" || state === "jump" ? 34 : state === "hit" ? 26 : 20;
     const a = 1 - Math.exp(-rate * dt);
     this.pose = morphPose(this.pose, target, a);
     const q = this.pose;
 
-    this.root.y = this.groundY;
+    this.root.y = this.groundY - (input.yOff || 0);
     this.body.setScale(SCALE * facing, SCALE);
     this.body.y = 0;
 

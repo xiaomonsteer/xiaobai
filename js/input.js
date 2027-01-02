@@ -1,13 +1,16 @@
-// Input abstraction: keyboard + on-screen hold buttons -> {left, right}.
-// Hold-to-run is the core mechanic; future actions (jump/duck) add fields here.
+// Input abstraction: keyboard + on-screen buttons -> {left, right, jump}.
+// Hold-to-run is the core mechanic; jump is a tap (ArrowUp/W/Space or the
+// Jump button), buffered in logic.js. Space used to mean run; it is jump
+// now that Level 2 needs it (hold ▶ / ArrowRight still runs).
 export class Input {
-  constructor({ leftBtn, rightBtn, onFirstTouch } = {}) {
-    this.keys = { left: false, right: false };
-    this.touch = { left: false, right: false };
+  constructor({ leftBtn, rightBtn, jumpBtn, onFirstTouch } = {}) {
+    this.keys = { left: false, right: false, jump: false };
+    this.touch = { left: false, right: false, jump: false };
     this.onFirstTouch = onFirstTouch;
     const keyMap = {
       ArrowLeft: "left", KeyA: "left",
-      ArrowRight: "right", KeyD: "right", Space: "right",
+      ArrowRight: "right", KeyD: "right",
+      ArrowUp: "jump", KeyW: "jump", Space: "jump",
     };
     window.addEventListener("keydown", (e) => {
       const side = keyMap[e.code];
@@ -18,12 +21,12 @@ export class Input {
       if (side) { this.keys[side] = false; e.preventDefault(); }
     });
     window.addEventListener("blur", () => {
-      this.keys.left = this.keys.right = false;
-      this.touch.left = this.touch.right = false;
+      this.keys.left = this.keys.right = this.keys.jump = false;
+      this.touch.left = this.touch.right = this.touch.jump = false;
       this.syncButtons();
     });
-    this.buttons = { left: leftBtn, right: rightBtn };
-    for (const side of ["left", "right"]) {
+    this.buttons = { left: leftBtn, right: rightBtn, jump: jumpBtn };
+    for (const side of ["left", "right", "jump"]) {
       const btn = this.buttons[side];
       if (!btn) continue;
       const on = (e) => {
@@ -45,13 +48,14 @@ export class Input {
     }
   }
   syncButtons() {
-    for (const side of ["left", "right"])
+    for (const side of ["left", "right", "jump"])
       this.buttons[side]?.classList.toggle("held", this.touch[side]);
   }
   read() {
     return {
       left: this.keys.left || this.touch.left,
       right: this.keys.right || this.touch.right,
+      jump: this.keys.jump || this.touch.jump,
     };
   }
 }

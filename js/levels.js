@@ -104,4 +104,55 @@ export const LEVEL1 = {
   landmarks: { trees: [900, 2390], stallX: 1660 },
 };
 
-export const LEVELS = [LEVEL1];
+// Level 2: inside the big-mouth monster's intestines. The mechanic flips
+// from stop-and-go timing to JUMPING: rolling food chunks trundle toward
+// her from gates at the end of each stretch, acid puddles sit on the
+// floor. Safe spots (flesh-fold alcoves) are checkpoints again; Retry
+// resumes inside the intestine, never back on the street.
+// Roller gates: spawn at gateX every `period`s (kinds cycle), roll left
+// at `speed`, despawn at minX before the left safe zone, so checkpoints
+// are truly safe and a fresh roller is always visible approaching.
+export const LEVEL2 = {
+  id: "level2",
+  name: "The Intestine",
+  world: { w: 3400, h: 720, groundY: 612 },
+  startX: 190,
+  goalX: 3130,
+  minX: 110,
+  maxX: 3280,
+  safeZones: [
+    { x0: 0, x1: 310, name: "fold", respawnX: 190, respawnOffset: 0 },
+    { x0: 980, x1: 1150, name: "fold", respawnX: 1065, respawnOffset: 0 },
+    { x0: 1730, x1: 1900, name: "fold", respawnX: 1815, respawnOffset: 0 },
+    { x0: 2290, x1: 2730, name: "fold", respawnX: 2645, respawnOffset: 0 },
+    { x0: 3090, x1: 3400, name: "exit", respawnX: 3130, respawnOffset: 0 },
+  ],
+  player: {
+    height: 282, maxSpeed: 362, accel: 1650, decel: 2100, hitHalfWidth: 28,
+    jumpVel: 815, jumpGravity: 1780, crouchTime: 0.045,
+  },
+  hazard: {
+    rollers: [
+      { gateX: 945, minX: 345, speed: 235, period: 3.4, offset: 0.4,
+        kinds: ["meatball", "corn", "meatball", "chili"] },
+      { gateX: 1695, minX: 1185, speed: 260, period: 3.2, offset: 1.35,
+        kinds: ["chili", "meatball", "corn", "meatball"] },
+      { gateX: 2255, minX: 1935, speed: 290, period: 3.0, offset: 0.2,
+        kinds: ["corn", "chili", "meatball", "chili", "meatball"] },
+      { gateX: 3055, minX: 2765, speed: 300, period: 2.9, offset: 0.9,
+        kinds: ["chili", "corn", "meatball", "chili"] },
+    ],
+    // Acid puddles: jump them (running jump clears ~330px; widths < 200).
+    acid: [
+      { x0: 560, x1: 700 },
+      { x0: 1240, x1: 1380 },
+      { x0: 2010, x1: 2180 },
+      { x0: 2810, x1: 2980 },
+    ],
+  },
+  theme: { time: "inside" },
+  throwers: [],
+  landmarks: { folds: [190, 1065, 1815, 2645], exitX: 3205 },
+};
+
+export const LEVELS = [LEVEL1, LEVEL2];

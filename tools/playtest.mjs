@@ -100,5 +100,83 @@ for (const [x, want] of [[165, "playing"], [900, "playing"], [1660, "playing"],
     resumed === 900 && g.phase === "win", "hit by " + hitKind + ", resumed x=" + resumed);
 }
 
+// ---- Level 2: jump to dodge inside the intestine ----
+import { LEVEL2 } from "../js/levels.js";
+function l2Bot(g) {
+  const p = g.player;
+  const safe = LEVEL2.safeZones.find((z) => p.x >= z.x0 && p.x <= z.x1);
+  if (safe && p.grounded) {
+    const next = LEVEL2.safeZones.find((z) => z.respawnX > safe.respawnX);
+    if (next && g.rollers.some((r) => r.x > p.x + 40 && r.x < next.x0)) return {};
+  }
+  let jump = false;
+  if (p.grounded) {
+    for (const r of g.rollers) if (r.x - p.x > -20 && r.x - p.x < 215) jump = true;
+    for (const pool of LEVEL2.hazard.acid)
+      if (pool.x0 - p.x > -10 && pool.x0 - p.x < 125) jump = true;
+  }
+  return { right: true, jump };
+}
+function runL2(policy, { x = null, max = 60 } = {}) {
+  const g = new Game({ level: LEVEL2, seed: 1 });
+  g.start();
+  if (x != null) { g.player.x = x; g.player.vx = 0; }
+  for (let t = 0; t < max; t += DT) {
+    g.step(policy(g, t), DT);
+    if (g.phase !== "playing") break;
+  }
+  return g;
+}
+{
+  const noJump = runL2(() => ({ right: true }));
+  check("L2 running without jumping fails (acid)",
+        noJump.phase === "hit" && noJump.hitKind === "acid",
+        `x=${Math.round(noJump.player.x)} kind=${noJump.hitKind}`);
+  const bot = runL2(l2Bot);
+  check("L2 timed-jump bot wins", bot.phase === "win",
+        `time=${bot.time.toFixed(1)}s nearMisses=${bot.nearMisses}`);
+  // jump timing tolerance: early and late triggers also pass
+  for (const [label, dist] of [["early", 290], ["late", 150]]) {
+    const g = runL2((gg) => {
+      const p = gg.player;
+      const safe = LEVEL2.safeZones.find((z) => p.x >= z.x0 && p.x <= z.x1);
+      if (safe && p.grounded) {
+        const next = LEVEL2.safeZones.find((z) => z.respawnX > safe.respawnX);
+        if (next && gg.rollers.some((r) => r.x > p.x + 40 && r.x < next.x0)) return {};
+      }
+      let jump = false;
+      if (p.grounded) {
+        for (const r of gg.rollers) if (r.x - p.x > -20 && r.x - p.x < dist) jump = true;
+        for (const pool of LEVEL2.hazard.acid)
+          if (pool.x0 - p.x > -10 && pool.x0 - p.x < 125) jump = true;
+      }
+      return { right: true, jump };
+    });
+    check(`L2 ${label}-jump bot wins`, g.phase === "win",
+          `x=${Math.round(g.player.x)} kind=${g.hitKind}`);
+  }
+  const stand = runL2(() => ({}), { x: 760, max: 14 });
+  check("L2 standing in roller path fails", stand.phase === "hit",
+        `kind=${stand.hitKind}`);
+  let foldsSafe = true;
+  for (const z of LEVEL2.safeZones.slice(0, 4)) {
+    const g = runL2(() => ({}), { x: z.respawnX, max: 14 });
+    if (g.phase !== "playing") foldsSafe = false;
+  }
+  check("L2 fold checkpoints safe for 14s", foldsSafe);
+  // checkpoint retry inside level 2, then win
+  const g = new Game({ level: LEVEL2, seed: 1 });
+  g.start();
+  for (let t = 0; t < 30 && g.player.x < 1065; t += DT) g.step(l2Bot(g), DT);
+  g.player.x = 1480; g.player.vx = 0; g.gates[1].nextAt = g.time + 0.05;
+  for (let t = 0; t < 10 && g.phase === "playing"; t += DT) g.step({}, DT);
+  const hitOk = g.phase === "hit";
+  g.retry();
+  const retryOk = g.level.id === "level2" && g.player.x === 1065;
+  for (let t = 0; t < 60 && g.phase === "playing"; t += DT) g.step(l2Bot(g), DT);
+  check("L2 hit -> retry at fold -> win", hitOk && retryOk && g.phase === "win",
+        `hit=${hitOk} retry=${retryOk} phase=${g.phase}`);
+}
+
 console.log(failures ? "PLAYTEST FAILED" : "PLAYTEST OK");
 process.exit(failures ? 1 : 0);

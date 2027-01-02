@@ -1,16 +1,24 @@
 # Xiaobai
 
-Level 1, now a 3x-longer road. Xiaobai steps out of her front door.
-Bottles rain down from the fire escapes, and the grumpy neighbor's
+Two levels. Level 1 is a 3x-longer road: Xiaobai steps out of her front
+door, bottles rain down from the fire escapes, and the grumpy neighbor's
 airship flies over dropping poop. Watch the shadows, find the quiet
-moment, dash stretch by stretch to the cafe. One bonk — or one splat —
-and it is over, but Retry resumes at the last safe spot reached.
+moment, dash stretch by stretch to the cafe. She celebrates — and then
+a big-mouth monster lunges in and swallows her whole.
+
+Level 2 is inside the monster's intestines. This time she must JUMP:
+rolling meatballs, chili peppers and corn cobs tumble toward her, acid
+puddles bubble on the floor, and the fleshy folds are safe checkpoints.
+Reach the glowing exit and the monster sneezes her out. Again restarts
+the whole game from Level 1.
 
 Play: https://xiaomonsteer.github.io/xiaobai/
 
-Hold ▶ / → / Space to run, ◀ / ← to retreat. Release to stop.
-The porch, the trees, the market stall, and the cafe awning are safe
-(and are checkpoints).
+Hold ▶ / → to run, ◀ / ← to retreat, release to stop. Tap Jump /
+↑ / W / Space to jump (while running or standing). One bonk — or one
+splat — and it is over, but Retry resumes at the last safe spot reached:
+porch, trees, market stall and cafe awning in Level 1; intestine folds
+in Level 2. Tap or press a key to skip the swallow cutscene.
 
 Built on Phaser 3.90 (MIT, vendored in `vendor/`, no CDN, no build step).
 All art is code-drawn — continuous bezier silhouettes generated per frame

@@ -137,4 +137,44 @@ export class SoundBank {
     this.tone(1318, 1318, 0.4, "triangle", 0.16, 0.46);
   }
   pop() { this.tone(520, 880, 0.09, "triangle", 0.14); }
+  jump() { this.tone(340, 880, 0.18, "triangle", 0.16); }
+  land() {
+    this.noise(0.09, 480, 0.14, "lowpass");
+    this.tone(180, 90, 0.1, "sine", 0.16);
+  }
+  // Monster: low growl-roar as it lunges in.
+  roar() {
+    this.tone(82, 54, 0.85, "sawtooth", 0.34);
+    this.tone(124, 70, 0.8, "square", 0.13, 0.04);
+    this.noise(0.7, 520, 0.2, "lowpass", 0.02);
+    this.tone(66, 44, 0.6, "sawtooth", 0.3, 0.3);
+  }
+  chomp() {
+    this.noise(0.12, 900, 0.4, "lowpass");
+    this.tone(210, 58, 0.22, "sine", 0.5);
+    this.noise(0.08, 2400, 0.16, "bandpass", 0.03);
+  }
+  gulp() {
+    this.tone(620, 240, 0.16, "sine", 0.26);
+    this.tone(480, 180, 0.18, "sine", 0.24, 0.17);
+    this.tone(360, 130, 0.24, "sine", 0.22, 0.36);
+  }
+  burp() {
+    this.tone(150, 70, 0.42, "sawtooth", 0.3);
+    this.noise(0.36, 640, 0.2, "bandpass", 0.02);
+    this.tone(210, 96, 0.3, "square", 0.1, 0.06);
+  }
+  sneeze() {
+    this.noise(0.1, 1600, 0.12, "bandpass");
+    this.noise(0.3, 2200, 0.34, "highpass", 0.14);
+    this.tone(700, 240, 0.3, "triangle", 0.18, 0.14);
+  }
+  acidSizzle() {
+    this.noise(0.55, 4200, 0.2, "highpass");
+    this.tone(900, 320, 0.4, "triangle", 0.12, 0.04);
+  }
+  squish() {
+    this.tone(300, 130, 0.16, "sine", 0.24);
+    this.noise(0.14, 600, 0.18, "lowpass");
+  }
 }

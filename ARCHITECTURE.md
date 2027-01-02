@@ -11,23 +11,46 @@ on software GPUs).
 |---|---|
 | `js/levels.js` | Data-driven level definitions: geometry, safe zones, hazard rhythm, theme, throwers. **A new level is mostly a new entry here.** |
 | `js/logic.js` | Pure simulation (player, hazard spawner, collision, events). No DOM/Phaser; runs in Node for tests + bot playtest. `new Game({level})`. |
-| `js/rig.js` | Xiaobai rig + animation state machine (idle/run/skid/hit/win; jump/duck slot in as new states). Limbs/skirt/hair are continuous bezier envelopes redrawn per frame around FK joints — no segmented sprites. |
+| `js/rig.js` | Xiaobai rig + animation state machine (idle/run/skid/hit/win/jump with crouch-rise-fall poses). Limbs/skirt/hair are continuous bezier envelopes redrawn per frame around FK joints — no segmented sprites. |
 | `js/art/character.js` | Authored SVG textures: expression heads, bottles, balcony neighbor. |
 | `js/art/background.js` | Painterly street painted once to a canvas texture (jittered shapes, brush strokes, grain), sized from `level.world.w`; trees/stall/cafe landmarks from level data. |
 | `js/art/airship.js` | Painted canvas textures: airship (paneled envelope, gondola, pilot, banner), propeller, poop, splat, fly. |
 | `js/sound.js` | WebAudio synth sound bank (whistle, shatter, bonk, win...). |
-| `js/input.js` | Input abstraction: keyboard + hold buttons -> `{left, right}`. |
+| `js/input.js` | Input abstraction: keyboard + hold/Jump buttons -> `{left, right, jump}`. |
+| `js/art/monster.js` | Big-mouth monster as layered canvas textures (body / head-top / hinged jaw / gulp bulge / burp bubble) for the swallow cutscene. |
+| `js/art/intestine.js` | Level 2 backdrop: fleshy tunnel, fold-arch checkpoints, glowing exit, painted from level data. |
+| `js/art/food.js` | Rolling hazards (meatball, chili, corn) + acid puddle textures. |
 | `js/main.js` | Phaser scenes (Boot -> Game), hazard sprites + telegraph shadows, particles, camera (full scene wide / follow-crop portrait), DOM overlay card. |
 | `tools/consult.py` | Sends round screenshots to the two external critique models; saves brief/replies/usage under `docs/iterations/roundN/`. |
 | `tools/playtest.mjs`, `tools/browser-test.mjs` | Bot fairness playtest; headless browser playtest + screenshots. |
 
-## Adding Level 2
+## Levels and hazard types
 
-1. Add a level object in `js/levels.js` (copy LEVEL1, change safe zones,
-   pattern, theme).
-2. If the backdrop differs, extend `paintBackground(level)` by theme.
-3. Point `main.js` at the new level (or add a level-select scene).
-The sim, rig, hazards, input, sound and UI carry over unchanged.
+`LEVELS = [LEVEL1, LEVEL2]` in `js/levels.js`. `Game.loadLevel(level)`
+swaps the data and resets checkpoint/phase; `main.js` swaps the backdrop
+texture, hazards and hint text. Hazard types are opt-in per level data:
+
+- `hazard.bottles` + `hazard.airship` — falling hazards with shadows (L1).
+- `hazard.rollers` — gates that spawn tumbling food rolling toward her;
+  jump over them. Spawn is delayed if she is at the gate, skipped if she
+  is already past it.
+- `hazard.acid` — floor puddles; jump over them.
+- Jump physics (`jumpVel`, `jumpGravity`, `crouchTime`) live in
+  `level.player`; input buffering and landing events are in `logic.js`.
+
+The Level 1 win runs a skippable swallow cutscene in `main.js`
+(celebrate -> monster entrance -> chomp -> gulp -> burp -> fade ->
+Level 2 card). `?level=2` starts at the Level 2 card for testing; it is
+not exposed in the UI.
+
+## Adding Level 3
+
+1. Add a level object in `js/levels.js` (copy a level, change safe zones,
+   hazards, theme) and append it to `LEVELS`.
+2. If the backdrop differs, add a painter in `js/art/` and select it by
+   `level.theme` in `main.js` Boot/`setupLevel`.
+3. Wire the transition (cutscene or card) in `main.js`.
+The sim, rig, jump, hazards, input, sound and UI carry over unchanged.
 New hazard kinds: add a pattern `kind` + texture + spawn handling in
 `main.js` `onEvent`; collision stays in `logic.js`. The airship is the
 worked example: `hazard.airship` in level data (period synced to 2x the
