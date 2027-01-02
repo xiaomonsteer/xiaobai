@@ -155,4 +155,128 @@ export const LEVEL2 = {
   landmarks: { folds: [190, 1065, 1815, 2645], exitX: 3205 },
 };
 
-export const LEVELS = [LEVEL1, LEVEL2];
+// Level 3: the sewer she drops into (with the monster's poop) after the
+// intestine. Two new dodges: CROUCH under bats swooping at head height,
+// JUMP over rats scurrying along the floor. Stretches teach one at a
+// time, then combine them alternating (never overlapping: bat and rat
+// gates share a period with offsets ~half a period apart, so there is
+// always a readable gap between "crouch!" and "jump!"). Alcove/grate
+// safe spots are checkpoints. The tunnel ends at an outflow pipe over
+// the sea; goalX is the pipe mouth, the fall into the sea is a cutscene.
+export const LEVEL3 = {
+  id: "level3",
+  name: "The Sewer",
+  world: { w: 3900, h: 720, groundY: 612 },
+  startX: 190,
+  goalX: 3180,
+  minX: 110,
+  maxX: 3300,
+  safeZones: [
+    { x0: 0, x1: 310, name: "alcove", respawnX: 190, respawnOffset: 0 },
+    { x0: 1050, x1: 1220, name: "grate", respawnX: 1135, respawnOffset: 0 },
+    { x0: 1880, x1: 2050, name: "alcove", respawnX: 1965, respawnOffset: 0 },
+    { x0: 2580, x1: 2750, name: "grate", respawnX: 2665, respawnOffset: 0 },
+    { x0: 3150, x1: 3900, name: "sea", respawnX: 3180, respawnOffset: 0 },
+  ],
+  player: {
+    height: 282, maxSpeed: 362, accel: 1650, decel: 2100, hitHalfWidth: 28,
+    jumpVel: 815, jumpGravity: 1780, crouchTime: 0.045,
+    crouchHeight: 168, crouchSpeedK: 0.42,
+  },
+  hazard: {
+    // Bats: spawn at gateX (right end of a stretch), fly left at head
+    // height (baseY above ground, sine swoop), despawn at minX before
+    // the left safe zone. Standing/jumping into one fails; crouching
+    // (head below the swoop) passes safely under.
+    bats: [
+      { gateX: 1010, minX: 390, speed: 278, period: 2.8, offset: 0.6,
+        baseY: 242, amp: 24, freq: 2.6 },
+      { gateX: 2540, minX: 2120, speed: 302, period: 3.8, offset: 0.2,
+        baseY: 242, amp: 26, freq: 2.9 },
+      { gateX: 3145, minX: 2820, speed: 322, period: 3.4, offset: 0.2,
+        baseY: 240, amp: 26, freq: 3.1 },
+    ],
+    // Rats: ground runners (reuse the roller gate system, kind "rat");
+    // jump over them. Same gate geometry as the bats in combined
+    // stretches, offset half a period so crouch/jump never collide.
+    rats: [
+      { gateX: 1840, minX: 1290, speed: 302, period: 2.6, offset: 0.5,
+        kinds: ["rat"] },
+      { gateX: 2540, minX: 2120, speed: 292, period: 3.8, offset: 2.1,
+        kinds: ["rat"] },
+      { gateX: 3145, minX: 2820, speed: 312, period: 3.4, offset: 1.9,
+        kinds: ["rat"] },
+    ],
+  },
+  theme: { time: "sewer" },
+  throwers: [],
+  landmarks: { alcoves: [190, 1965], grates: [1135, 2665], pipeX: 3260, seaX: 3480 },
+};
+
+// Level 4: the sea she fell into. She swims at the surface and must
+// LEAP in a dolphin arc over man-eating monster fish lunging at her,
+// while the airship returns overhead dropping poop — leap for the fish,
+// but not into a falling poop or onto its shadow. Buoys/rock islets are
+// checkpoints (fish despawn before them, poop lanes never land on them).
+// Airship period is long (13.6s) so waiting at a buoy for it to pass is
+// always an option; fish gates are the constant rhythm.
+export const LEVEL4 = {
+  id: "level4",
+  name: "The Sea",
+  world: { w: 3800, h: 720, groundY: 560 },
+  startX: 190,
+  goalX: 3180,
+  minX: 110,
+  maxX: 3350,
+  safeZones: [
+    { x0: 0, x1: 310, name: "buoy", respawnX: 190, respawnOffset: 0 },
+    { x0: 1050, x1: 1220, name: "buoy", respawnX: 1135, respawnOffset: 0 },
+    { x0: 1880, x1: 2050, name: "rock", respawnX: 1965, respawnOffset: 0 },
+    { x0: 2580, x1: 2750, name: "buoy", respawnX: 2665, respawnOffset: 0 },
+    { x0: 3150, x1: 3800, name: "shore", respawnX: 3180, respawnOffset: 0 },
+  ],
+  player: {
+    // height = head above the waterline while swimming (poop collision);
+    // the leap arc (jumpVel/gravity) is the same dolphin hop as Level 2/3.
+    height: 108, maxSpeed: 308, accel: 1250, decel: 1500, hitHalfWidth: 30,
+    jumpVel: 815, jumpGravity: 1780, crouchTime: 0.045,
+    crouchHeight: 108, crouchSpeedK: 1,
+  },
+  hazard: {
+    // Monster fish: spawn at gateX, swim left at the surface with fin +
+    // shadow telegraph; chomp band is the surface — in the water or low
+    // in the leap fails, a full leap (yOff > ~78) clears it.
+    fish: [
+      { gateX: 1010, minX: 390, speed: 285, period: 3.4, offset: 0.5 },
+      { gateX: 1840, minX: 1290, speed: 305, period: 3.2, offset: 0.9 },
+      { gateX: 2540, minX: 2120, speed: 325, period: 3.8, offset: 0.3 },
+      { gateX: 3145, minX: 2820, speed: 340, period: 3.4, offset: 0.7 },
+    ],
+    // The airship again, over the sea. Lanes keep poop landings
+    // (lane + ~45) clear of buoy/rock safe zones.
+    airship: {
+      period: 13.6,
+      enterT: 2.8,
+      startX: 650,
+      endX: 3300,
+      speed: 330,
+      y: 108,
+      dropY: 196,
+      poopGravity: 650,
+      poopVx: 45,
+      poopHitHalfWidth: 40,
+      laneOffsetAlt: 75,
+      lanes: [
+        460, 680, 900, // stretch 1
+        1320, 1540, 1760, // stretch 2
+        2150, 2370, // stretch 3
+        2860, 3040, // finale
+      ],
+    },
+  },
+  theme: { time: "sea" },
+  throwers: [],
+  landmarks: { buoys: [190, 1135, 2665], rockX: 1965, shoreX: 3260, doorX: 3560 },
+};
+
+export const LEVELS = [LEVEL1, LEVEL2, LEVEL3, LEVEL4];

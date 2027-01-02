@@ -345,3 +345,165 @@ test("rollers never spawn on top of her at the gate", () => {
   assert.ok(!g.rollers.some((r) => Math.abs(r.x - g.player.x) < 100));
   assert.equal(g.phase, "playing");
 });
+
+// ---- Level 3: sewer, crouch under bats, jump rats ----
+import { LEVEL3 } from "../js/levels.js";
+function l3Bot(g) {
+  const p = g.player;
+  const bat = g.bats.find((b) => b.x - p.x > -70 && b.x - p.x < 300);
+  const rat = g.rollers.find((r) => r.x - p.x > 0 && r.x - p.x < 215);
+  return { right: !bat, crouch: !!bat && !rat, jump: !!rat };
+}
+function runL3(policy, { x = null, max = 60 } = {}) {
+  const g = new Game({ level: LEVEL3, seed: 1 });
+  g.start();
+  if (x != null) { g.player.x = x; g.player.vx = 0; }
+  for (let t = 0; t < max; t += DT) {
+    g.step(policy(g, t), DT);
+    if (g.phase !== "playing") break;
+  }
+  return g;
+}
+
+test("L3 crouch lowers head below bat swoop; shuffle speed capped", () => {
+  const g = runL3(() => ({ crouch: true, right: true }), { max: 1.2 });
+  assert.ok(g.player.crouchK > 0.95);
+  assert.ok(g.playerHeight() <= LEVEL3.player.crouchHeight + 2);
+  assert.ok(Math.abs(g.player.vx) <=
+    LEVEL3.player.maxSpeed * LEVEL3.player.crouchSpeedK + 1);
+  const batLow = LEVEL3.world.groundY - 242 - 26 - 34; // lowest swoop underside
+  assert.ok(LEVEL3.world.groundY - g.playerHeight() > batLow);
+});
+
+test("L3 standing into a bat fails; crouching passes under", () => {
+  const stand = runL3(() => ({}), { x: 650, max: 8 });
+  assert.equal(stand.phase, "hit");
+  assert.equal(stand.hitKind, "bat");
+  const duck = runL3(() => ({ crouch: true }), { x: 650, max: 8 });
+  assert.equal(duck.phase, "playing");
+  assert.ok(duck.nearMisses >= 1);
+});
+
+test("L3 jumping into a bat also fails", () => {
+  const g = runL3((gg) => ({
+    jump: gg.bats.some((b) => b.x - gg.player.x > 0 && b.x - gg.player.x < 190),
+  }), { x: 650, max: 8 });
+  assert.equal(g.phase, "hit");
+  assert.equal(g.hitKind, "bat");
+});
+
+test("L3 no-jump into a rat fails; jump passes", () => {
+  const noJump = runL3(() => ({}), { x: 1500, max: 8 });
+  assert.equal(noJump.phase, "hit");
+  assert.equal(noJump.hitKind, "rat");
+  const bot = runL3(l3Bot);
+  assert.equal(bot.phase, "win");
+});
+
+test("L3 crouching into a rat fails (must jump, not duck)", () => {
+  const g = runL3(() => ({ crouch: true }), { x: 1500, max: 8 });
+  assert.equal(g.phase, "hit");
+  assert.equal(g.hitKind, "rat");
+});
+
+test("L3 checkpoints safe from bats and rats", () => {
+  for (const z of LEVEL3.safeZones.slice(0, 4)) {
+    const g = runL3(() => ({}), { x: z.respawnX, max: 16 });
+    assert.equal(g.phase, "playing", z.name + " x=" + z.respawnX);
+  }
+});
+
+test("L3 hit -> retry at checkpoint in sewer -> win", () => {
+  const g = new Game({ level: LEVEL3, seed: 1 });
+  g.start();
+  for (let t = 0; t < 30 && g.player.x < 1135; t += DT) g.step(l3Bot(g), DT);
+  g.player.x = 1500; g.player.vx = 0;
+  for (let t = 0; t < 10 && g.phase === "playing"; t += DT) g.step({}, DT);
+  assert.equal(g.phase, "hit");
+  g.retry();
+  assert.equal(g.level.id, "level3");
+  assert.equal(g.player.x, 1135);
+  for (let t = 0; t < 60 && g.phase === "playing"; t += DT) g.step(l3Bot(g), DT);
+  assert.equal(g.phase, "win");
+});
+
+// ---- Level 4: sea, monster fish leap + airship poop -------------------
+import { LEVEL4 } from "../js/levels.js";
+function l4Bot(g) {
+  const p = g.player;
+  const fish = g.fish.some((f) => f.x - p.x > 0 && f.x - p.x < 235);
+  const safe = g.level.safeZones.find((z) => p.x >= z.x0 && p.x <= z.x1);
+  if (safe && p.grounded) {
+    const next = g.level.safeZones.find((z) => z.respawnX > safe.respawnX);
+    const ship = g.airship;
+    if (next && ship.active && ship.x > p.x - 60 && ship.x < next.x0 + 340)
+      return {};
+    if (next && g.bottles.some(
+      (b) => b.kind === "poop" && b.x > p.x - 40 && b.x < next.x0 + 60))
+      return {};
+  }
+  let right = true, left = false;
+  for (const poop of g.bottles) {
+    if (poop.kind !== "poop" || !p.grounded || fish) continue;
+    const tLand = Math.sqrt(Math.max(0, 2 * (560 - poop.y)) / poop.gravity);
+    const land = poop.x + poop.vx * tLand;
+    if (Math.abs(land - p.x) < 100) {
+      if (land >= p.x) left = true;
+      if (Math.abs(land - p.x) < 55) right = false;
+    }
+  }
+  return { right: right && !left, left, jump: fish && p.grounded };
+}
+function runL4(policy, { x = null, max = 90 } = {}) {
+  const g = new Game({ level: LEVEL4, seed: 1 });
+  g.start();
+  if (x != null) { g.player.x = x; g.player.vx = 0; }
+  for (let t = 0; t < max; t += DT) {
+    g.step(policy(g, t), DT);
+    if (g.phase !== "playing") break;
+  }
+  return g;
+}
+
+test("L4 swim-only fails to monster fish; timed leaps win", () => {
+  const swim = runL4(() => ({ right: true }));
+  assert.equal(swim.phase, "hit");
+  assert.equal(swim.hitKind, "fish");
+  const bot = runL4(l4Bot);
+  assert.equal(bot.phase, "win");
+  assert.ok(bot.nearMisses >= 1);
+});
+
+test("L4 leaping constantly fails (poop / landing on fish)", () => {
+  const g = runL4((gg) => ({ right: true, jump: gg.player.grounded }));
+  assert.equal(g.phase, "hit");
+});
+
+test("L4 buoy/rock checkpoints safe from fish and poop", () => {
+  for (const z of LEVEL4.safeZones.slice(0, 4)) {
+    const g = runL4(() => ({}), { x: z.respawnX, max: 28 });
+    assert.equal(g.phase, "playing", z.name + " x=" + z.respawnX);
+  }
+});
+
+test("L4 standing in open water is chomped", () => {
+  for (const x of [650, 1500, 2300, 2950]) {
+    const g = runL4(() => ({}), { x, max: 16 });
+    assert.equal(g.phase, "hit", "x=" + x);
+    assert.equal(g.hitKind, "fish", "x=" + x);
+  }
+});
+
+test("L4 hit -> retry at buoy -> win", () => {
+  const g = new Game({ level: LEVEL4, seed: 1 });
+  g.start();
+  for (let t = 0; t < 30 && g.player.x < 1135; t += DT) g.step(l4Bot(g), DT);
+  g.player.x = 1500; g.player.vx = 0;
+  for (let t = 0; t < 10 && g.phase === "playing"; t += DT) g.step({}, DT);
+  assert.equal(g.phase, "hit");
+  g.retry();
+  assert.equal(g.level.id, "level4");
+  assert.equal(g.player.x, 1135);
+  for (let t = 0; t < 90 && g.phase === "playing"; t += DT) g.step(l4Bot(g), DT);
+  assert.equal(g.phase, "win");
+});

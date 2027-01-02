@@ -92,6 +92,11 @@ h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
   background: linear-gradient(180deg, #ffe3ec, #ffb3c8);
 }
 .jump-btn.held { background: #ff8fab; }
+.crouch-btn {
+  flex: 0 1 auto; max-width: 150px; padding: 0 20px; font-size: 21px;
+  background: linear-gradient(180deg, #d8f3ee, #8fd8c8);
+}
+.crouch-btn.held { background: #4fbfa8; }
 #mid-hint { font-size: 15px; font-weight: 700; color: rgba(255,247,234,0.55); white-space: nowrap; }
 
 @media (max-height: 500px) {
@@ -106,5 +111,7 @@ h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
 
 @media (max-width: 560px) {
   #mid-hint { display: none; }
+  .jump-btn, .crouch-btn { font-size: 17px; padding: 0 10px; }
+  #controls { gap: 8px; }
   #controls { padding-left: 12px; padding-right: 12px; }
 }

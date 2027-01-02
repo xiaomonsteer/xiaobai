@@ -178,5 +178,146 @@ function runL2(policy, { x = null, max = 60 } = {}) {
         `hit=${hitOk} retry=${retryOk} phase=${g.phase}`);
 }
 
+// ---- Level 3: sewer, crouch under bats, jump rats ----
+import { LEVEL3 } from "../js/levels.js";
+function l3Bot(g) {
+  const p = g.player;
+  const bat = g.bats.find((b) => b.x - p.x > -70 && b.x - p.x < 300);
+  const rat = g.rollers.find((r) => r.x - p.x > 0 && r.x - p.x < 215);
+  return { right: !bat, crouch: !!bat && !rat, jump: !!rat };
+}
+function runL3(policy, { x = null, max = 60 } = {}) {
+  const g = new Game({ level: LEVEL3, seed: 1 });
+  g.start();
+  if (x != null) { g.player.x = x; g.player.vx = 0; }
+  for (let t = 0; t < max; t += DT) {
+    g.step(policy(g, t), DT);
+    if (g.phase !== "playing") break;
+  }
+  return g;
+}
+{
+  const bot = runL3(l3Bot);
+  check("L3 crouch/jump bot wins", bot.phase === "win",
+        `time=${bot.time.toFixed(1)}s nearMisses=${bot.nearMisses}`);
+  const shuffle = runL3((g) => {
+    const p = g.player;
+    const bat = g.bats.find((b) => b.x - p.x > -70 && b.x - p.x < 340);
+    const rat = g.rollers.find((r) => r.x - p.x > 0 && r.x - p.x < 215);
+    return { right: true, crouch: !!bat && !rat, jump: !!rat };
+  });
+  check("L3 crouch-shuffle bot wins", shuffle.phase === "win",
+        `x=${Math.round(shuffle.player.x)} kind=${shuffle.hitKind}`);
+  const noCrouch = runL3((g) => ({
+    right: true,
+    jump: g.rollers.some((r) => r.x - g.player.x > 0 && r.x - g.player.x < 215),
+  }));
+  check("L3 never crouching fails (bat)",
+        noCrouch.phase === "hit" && noCrouch.hitKind === "bat",
+        `x=${Math.round(noCrouch.player.x)}`);
+  const noJump = runL3((g) => {
+    const bat = g.bats.find((b) => b.x - g.player.x > -70 && b.x - g.player.x < 300);
+    return { right: !bat, crouch: !!bat };
+  });
+  check("L3 never jumping fails (rat)",
+        noJump.phase === "hit" && noJump.hitKind === "rat",
+        `x=${Math.round(noJump.player.x)}`);
+  let safeOk = true;
+  for (const z of LEVEL3.safeZones.slice(0, 4)) {
+    const g = runL3(() => ({}), { x: z.respawnX, max: 16 });
+    if (g.phase !== "playing") safeOk = false;
+  }
+  check("L3 checkpoints safe for 16s", safeOk);
+  for (const [x, kind] of [[650, "bat"], [1500, "rat"], [2300, "bat"], [2950, "bat"]]) {
+    const g = runL3(() => ({}), { x, max: 16 });
+    check(`L3 standing open x=${x} hit by ${kind}`,
+          g.phase === "hit" && g.hitKind === kind, `kind=${g.hitKind}`);
+  }
+  const g = new Game({ level: LEVEL3, seed: 1 });
+  g.start();
+  for (let t = 0; t < 30 && g.player.x < 1135; t += DT) g.step(l3Bot(g), DT);
+  g.player.x = 1500; g.player.vx = 0;
+  for (let t = 0; t < 10 && g.phase === "playing"; t += DT) g.step({}, DT);
+  const hitOk = g.phase === "hit" && g.hitKind === "rat";
+  g.retry();
+  const retryOk = g.level.id === "level3" && g.player.x === 1135;
+  for (let t = 0; t < 60 && g.phase === "playing"; t += DT) g.step(l3Bot(g), DT);
+  check("L3 hit -> retry at grate -> win",
+        hitOk && retryOk && g.phase === "win",
+        `hit=${hitOk} retry=${retryOk} phase=${g.phase}`);
+}
+
+import { LEVEL4 } from "../js/levels.js";
+function l4Bot(g) {
+  const p = g.player;
+  const fish = g.fish.some((f) => f.x - p.x > 0 && f.x - p.x < 235);
+  const safe = g.level.safeZones.find((z) => p.x >= z.x0 && p.x <= z.x1);
+  if (safe && p.grounded) {
+    const next = g.level.safeZones.find((z) => z.respawnX > safe.respawnX);
+    const ship = g.airship;
+    if (next && ship.active && ship.x > p.x - 60 && ship.x < next.x0 + 340)
+      return {};
+    if (next && g.bottles.some(
+      (b) => b.kind === "poop" && b.x > p.x - 40 && b.x < next.x0 + 60))
+      return {};
+  }
+  let right = true, left = false;
+  for (const poop of g.bottles) {
+    if (poop.kind !== "poop" || !p.grounded || fish) continue;
+    const tLand = Math.sqrt(Math.max(0, 2 * (560 - poop.y)) / poop.gravity);
+    const land = poop.x + poop.vx * tLand;
+    if (Math.abs(land - p.x) < 100) {
+      if (land >= p.x) left = true;
+      if (Math.abs(land - p.x) < 55) right = false;
+    }
+  }
+  return { right: right && !left, left, jump: fish && p.grounded };
+}
+function runL4(policy, { x = null, max = 90 } = {}) {
+  const g = new Game({ level: LEVEL4, seed: 1 });
+  g.start();
+  if (x != null) { g.player.x = x; g.player.vx = 0; }
+  for (let t = 0; t < max; t += DT) {
+    g.step(policy(g, t), DT);
+    if (g.phase !== "playing") break;
+  }
+  return g;
+}
+{
+  const bot = runL4(l4Bot);
+  check("L4 leap/poop-dodge bot wins", bot.phase === "win",
+        `time=${bot.time.toFixed(1)}s nearMisses=${bot.nearMisses}`);
+  const swim = runL4(() => ({ right: true }));
+  check("L4 swim-only fails (fish)",
+        swim.phase === "hit" && swim.hitKind === "fish",
+        `x=${Math.round(swim.player.x)}`);
+  const leap = runL4((g) => ({ right: true, jump: g.player.grounded }));
+  check("L4 leaping constantly fails", leap.phase === "hit",
+        `kind=${leap.hitKind} x=${Math.round(leap.player.x)}`);
+  let safeOk = true;
+  for (const z of LEVEL4.safeZones.slice(0, 4)) {
+    const g = runL4(() => ({}), { x: z.respawnX, max: 28 });
+    if (g.phase !== "playing") safeOk = false;
+  }
+  check("L4 buoy/rock checkpoints safe for 28s", safeOk);
+  for (const x of [650, 1500, 2300, 2950]) {
+    const g = runL4(() => ({}), { x, max: 16 });
+    check(`L4 standing open x=${x} chomped`,
+          g.phase === "hit" && g.hitKind === "fish", `kind=${g.hitKind}`);
+  }
+  const g = new Game({ level: LEVEL4, seed: 1 });
+  g.start();
+  for (let t = 0; t < 30 && g.player.x < 1135; t += DT) g.step(l4Bot(g), DT);
+  g.player.x = 1500; g.player.vx = 0;
+  for (let t = 0; t < 10 && g.phase === "playing"; t += DT) g.step({}, DT);
+  const hitOk = g.phase === "hit" && g.hitKind === "fish";
+  g.retry();
+  const retryOk = g.level.id === "level4" && g.player.x === 1135;
+  for (let t = 0; t < 90 && g.phase === "playing"; t += DT) g.step(l4Bot(g), DT);
+  check("L4 hit -> retry at buoy -> win",
+        hitOk && retryOk && g.phase === "win",
+        `hit=${hitOk} retry=${retryOk} phase=${g.phase}`);
+}
+
 console.log(failures ? "PLAYTEST FAILED" : "PLAYTEST OK");
 process.exit(failures ? 1 : 0);

@@ -515,6 +515,29 @@ const POSES = {
     hem: [P(-94, -230), P(-48, -208), P(2, -200), P(54, -204), P(102, -222)],
     skirtLag: 16,
   },
+  // Crouch (Level 3, duck under bats): deep knee bend, torso pitched
+  // forward, head down, hands braced on knees, dress pooled round her.
+  // Crown ~-372 design units = ~171 game px, under the bat swoop.
+  crouch: {
+    pelvis: P(-16, -158), chest: P(34, -248), neck: P(58, -282), head: P(82, -322), headAng: 0.42,
+    shN: P(66, -272), elN: P(98, -198), wrN: P(80, -126), handN: 1.15, fistN: 0.25,
+    shF: P(28, -276), elF: P(54, -200), wrF: P(36, -124), handF: 1.3, fistF: 0.25,
+    hipN: P(0, -164), kneeN: P(88, -118), ankN: P(44, -28), footN: 0,
+    hipF: P(-30, -158), kneeF: P(30, -112), ankF: P(-36, -28), footF: 0.05,
+    hem: [P(-94, -80), P(-48, -58), P(4, -52), P(56, -60), P(98, -86)],
+    skirtLag: -6,
+  },
+  // Swim (Level 4): horizontal at the surface, head up, dress trailing
+  // in the water; arms stroke and legs flutter in targetPose.
+  swim: {
+    pelvis: P(-30, -64), chest: P(62, -88), neck: P(104, -98), head: P(146, -126), headAng: -0.22,
+    shN: P(84, -96), elN: P(142, -128), wrN: P(196, -96), handN: 0.5, fistN: 0.2,
+    shF: P(58, -84), elF: P(104, -52), wrF: P(158, -40), handF: 0.4, fistF: 0.2,
+    hipN: P(-44, -60), kneeN: P(-128, -44), ankN: P(-204, -66), footN: 1.35,
+    hipF: P(-40, -74), kneeF: P(-122, -88), ankF: P(-198, -58), footF: 1.2,
+    hem: [P(-148, -34), P(-104, -22), P(-58, -18), P(-14, -24), P(22, -40)],
+    skirtLag: 46,
+  },
   winJump: {
     pelvis: P(4, -336), chest: P(-4, -452), neck: P(-4, -496), head: P(-2, -548), headAng: -0.2,
     shN: P(24, -488), elN: P(64, -562), wrN: P(84, -640), handN: -1.3, fistN: 0.1,
@@ -670,6 +693,8 @@ function drawHairMass(g, q, state, t, speedK, hairLag, phaseTime) {
     win:  { a: [112, 124, 136, 148, 160], l: [170, 210, 205, 180, 135], bk: 0.8, sc: 14, f: 5, amp: 3 },
     hit:  { a: [60, 76, 92, 108, 126], l: [145, 185, 190, 170, 130], bk: 0.9, sc: 14, f: 8, amp: 3 },
     jump: { a: [118, 130, 142, 154, 166], l: [165, 205, 200, 175, 132], bk: 0.7, sc: 15, f: 7, amp: 3 },
+    crouch: { a: [74, 82, 92, 102, 114], l: [150, 188, 182, 156, 116], bk: 0.8, sc: 11, f: 4, amp: 2 },
+    swim: { a: [158, 166, 174, 182, 190], l: [150, 190, 198, 176, 128], bk: 0.5, sc: 13, f: 8, amp: 3 },
   };
   const S = SET[state] || SET.idle;
   const bows = [4, 10, 16, 16, 10];
@@ -981,6 +1006,30 @@ export class XiaobaiRig {
         pose = morphPose(POSES.jumpRise, POSES.jumpFall, smooth(k));
       }
       expr = (input.vy || 0) > 120 ? "gasp" : "run";
+    } else if (state === "swim") {
+      pose = clonePose(POSES.swim);
+      const st = t * 6.4;
+      // freestyle stroke: near arm circles, far arm half a cycle behind
+      pose.elN = { x: 92 + Math.cos(st) * 52, y: -104 + Math.sin(st) * 46 };
+      pose.wrN = { x: 128 + Math.cos(st - 0.7) * 78, y: -92 + Math.sin(st - 0.7) * 58 };
+      pose.handN = st * 0.2;
+      pose.elF = { x: 70 + Math.cos(st + Math.PI) * 44, y: -84 + Math.sin(st + Math.PI) * 38 };
+      pose.wrF = { x: 104 + Math.cos(st + Math.PI - 0.7) * 66, y: -72 + Math.sin(st + Math.PI - 0.7) * 48 };
+      // flutter kick
+      const kk = Math.sin(t * 13);
+      pose.kneeN.y += kk * 17; pose.ankN.y += kk * 30;
+      pose.kneeF.y -= kk * 17; pose.ankF.y -= kk * 30;
+      pose.chest.y += Math.sin(st) * 4;
+      pose.head.y += Math.sin(st) * 4.5;
+      pose.pelvis.y += Math.sin(st * 0.5) * 3;
+      expr = gasp ? "gasp" : "run";
+    } else if (state === "crouch") {
+      pose = clonePose(POSES.crouch);
+      const br = Math.sin(t * 3.4);
+      pose.chest.y += br * 2;
+      pose.head.y += br * 2.4;
+      pose.headAng += Math.sin(t * 1.7) * 0.03;
+      expr = gasp ? "gasp" : "idle";
     } else if (state === "skid") {
       pose = clonePose(POSES.skid);
       const w = Math.sin(t * 16);
@@ -1018,7 +1067,7 @@ export class XiaobaiRig {
     const { state, t, vx, dir: facing } = input;
     const target = this.targetPose(input);
     // longer legs: upper body rises, ankles stay planted (hit/fall exempt)
-    const lift = state === "hit" || state === "jump" ? 0 : state === "skid" ? 10 : 15;
+    const lift = state === "hit" || state === "jump" || state === "crouch" || state === "swim" ? 0 : state === "skid" ? 10 : 15;
     if (lift) {
       for (const k of ["pelvis","chest","neck","head","shN","elN","wrN","shF","elF","wrF","hipN","hipF"])
         target[k] = { x: target[k].x, y: target[k].y - lift };
@@ -1030,7 +1079,7 @@ export class XiaobaiRig {
     this.prevVx = vx;
     this.hairLag += ((accel * 0.00022) - this.hairLag) * Math.min(1, dt * 6);
 
-    const rate = state === "run" || state === "jump" ? 34 : state === "hit" ? 26 : 20;
+    const rate = state === "run" || state === "jump" ? 34 : state === "hit" || state === "crouch" ? 26 : 20;
     const a = 1 - Math.exp(-rate * dt);
     this.pose = morphPose(this.pose, target, a);
     const q = this.pose;

@@ -3,8 +3,14 @@
 // spots -> poop near-miss/hit tableau -> checkpoint retry -> win ->
 // celebrate -> big-mouth monster swallow cutscene -> Level 2 card), then
 // Level 2 in the intestine (jump bot -> fold checkpoint -> roller hit ->
-// checkpoint retry -> jump bot to exit -> Again back to Level 1), taps
-// the hold + Jump buttons, screenshots desktop + phone.
+// checkpoint retry -> jump bot to exit -> drops out with the monster's
+// poop -> Level 3 card), then Level 3 in the sewer (crouch under bats ->
+// jump rats -> hit -> checkpoint retry -> outflow pipe -> fall into the
+// sea -> Level 4 card), then Level 4 in the sea (swim -> leap monster
+// fish -> airship poop -> fish hit -> buoy retry -> shore -> fierce
+// boyfriend pulls her into the office building -> To be continued ->
+// Again back to Level 1), taps hold/Jump/Crouch buttons,
+// screenshots desktop + phone.
 // Usage: node tools/browser-test.mjs <url> <shotPrefix>
 import { createRequire } from "node:module";
 
@@ -126,6 +132,98 @@ async function driveJumpUntil(cond, timeout = 60000, onTick = null) {
       await page.keyboard.up("ArrowUp");
     }
     if (Date.now() - t0 > timeout) throw new Error("jump drive timeout " + JSON.stringify(st.snap));
+    await page.waitForTimeout(45);
+  }
+}
+// Level 3 crouch/jump bot, polled in-page.
+let holdingDown = false;
+async function setHoldDown(on) {
+  if (on === holdingDown) return;
+  holdingDown = on;
+  if (on) await page.keyboard.down("ArrowDown");
+  else await page.keyboard.up("ArrowDown");
+}
+async function driveSewerUntil(cond, timeout = 60000, onTick = null) {
+  const t0 = Date.now();
+  for (;;) {
+    const st = await page.evaluate(() => {
+      const g = window.__xiaobai.scene.game_;
+      const p = g.player;
+      const bat = g.bats.find((b) => b.x - p.x > -70 && b.x - p.x < 300);
+      const rat = g.rollers.find((r) => r.x - p.x > 0 && r.x - p.x < 215);
+      return {
+        want: !bat, crouch: !!bat && !rat, jump: !!rat,
+        batDx: bat ? bat.x - p.x : null, ratDx: rat ? rat.x - p.x : null,
+        snap: window.__xiaobai.snapshot(),
+      };
+    });
+    if (onTick) await onTick(st);
+    if (cond(st.snap)) { await setHold(false); await setHoldDown(false); return st.snap; }
+    if (st.snap.phase === "hit") { await setHold(false); await setHoldDown(false); return st.snap; }
+    await setHold(st.want);
+    await setHoldDown(st.crouch);
+    if (st.jump) {
+      await setHoldDown(false);
+      await setHold(true);
+      await page.keyboard.down("ArrowUp");
+      await page.waitForTimeout(70);
+      await page.keyboard.up("ArrowUp");
+    }
+    if (Date.now() - t0 > timeout) throw new Error("sewer drive timeout " + JSON.stringify(st.snap));
+    await page.waitForTimeout(45);
+  }
+}
+// Level 4 swim/leap bot, polled in-page (leap fish, dodge poop shadows,
+// wait at buoys while the airship is over the next stretch).
+async function driveSeaUntil(cond, timeout = 90000, onTick = null) {
+  const t0 = Date.now();
+  for (;;) {
+    const st = await page.evaluate(() => {
+      const g = window.__xiaobai.scene.game_;
+      const p = g.player;
+      const fishDx = Math.min(...g.fish.map((f) => f.x - p.x).filter((d) => d > 0), 9999);
+      const fish = fishDx < 235;
+      const safe = g.level.safeZones.find((z) => p.x >= z.x0 && p.x <= z.x1);
+      let want = true, left = false;
+      if (safe && p.grounded) {
+        const next = g.level.safeZones.find((z) => z.respawnX > safe.respawnX);
+        const ship = g.airship;
+        if (next && ship.active && ship.x > p.x - 60 && ship.x < next.x0 + 340)
+          want = false;
+        if (next && g.bottles.some(
+          (b) => b.kind === "poop" && b.x > p.x - 40 && b.x < next.x0 + 60))
+          want = false;
+      }
+      let poopNear = false;
+      for (const poop of g.bottles) {
+        if (poop.kind !== "poop" || !p.grounded || fish) continue;
+        const tLand = Math.sqrt(Math.max(0, 2 * (560 - poop.y)) / poop.gravity);
+        const land = poop.x + poop.vx * tLand;
+        if (Math.abs(land - p.x) < 100) {
+          poopNear = true;
+          if (land >= p.x) left = true;
+          if (Math.abs(land - p.x) < 55) want = false;
+        }
+      }
+      return {
+        want: want && !left, left, jump: fish && p.grounded,
+        fishDx, poopNear,
+        shipX: g.airship.active ? Math.round(g.airship.x) : null,
+        snap: window.__xiaobai.snapshot(),
+      };
+    });
+    if (onTick) await onTick(st);
+    if (cond(st.snap)) { await setHold(false); await setHoldLeft(false); return st.snap; }
+    if (st.snap.phase === "hit") { await setHold(false); await setHoldLeft(false); return st.snap; }
+    await setHold(st.want);
+    await setHoldLeft(st.left);
+    if (st.jump) {
+      await setHold(true);
+      await page.keyboard.down("ArrowUp");
+      await page.waitForTimeout(70);
+      await page.keyboard.up("ArrowUp");
+    }
+    if (Date.now() - t0 > timeout) throw new Error("sea drive timeout " + JSON.stringify(st.snap));
     await page.waitForTimeout(45);
   }
 }
@@ -271,7 +369,7 @@ await page.waitForTimeout(250);
 const l2resumed = await snap();
 console.log("level2 retry:", JSON.stringify(l2resumed));
 
-// 9) Jump bot to the glowing exit -> You made it -> Again = Level 1.
+// 9) Jump bot to the glowing exit -> drops out with the poop -> Level 3.
 let l2win = null;
 for (let attempt = 0; attempt < 4 && !l2win; attempt++) {
   const r = await driveJumpUntil((s) => s.phase === "win", 90000, async (s) => {
@@ -286,14 +384,138 @@ for (let attempt = 0; attempt < 4 && !l2win; attempt++) {
 }
 if (!l2win) throw new Error("level2 win drive failed 4 attempts");
 console.log("level2 win:", JSON.stringify(l2win));
-await page.waitForTimeout(1400);
-await page.screenshot({ path: prefix + "-l2win.png" });
+await page.waitForFunction(
+  () => ["fall", "plop", "shake"].includes(window.__xiaobai.snapshot().cut),
+  null, { timeout: 20000 });
+await page.waitForTimeout(700);
+await page.screenshot({ path: prefix + "-poop-drop.png" });
+const l3card = await waitUi("level3card");
+console.log("level3 card:", JSON.stringify(l3card));
+await page.waitForTimeout(350);
+await page.screenshot({ path: prefix + "-level3.png" });
+
+// 10) Level 3: crouch under a bat, jump a rat, to the grate checkpoint.
+await page.click("#card-btn");
+let crouchShot = false, ratShot = false;
+let atGrate = null;
+for (let attempt = 0; attempt < 3 && !atGrate; attempt++) {
+  const r = await driveSewerUntil((s) => s.x >= 1960, 60000, async (st) => {
+  if (!crouchShot && st.crouch && st.batDx !== null && st.batDx < 150 && st.batDx > 20) {
+    crouchShot = true;
+    await page.waitForTimeout(130);
+    await page.screenshot({ path: prefix + "-crouch-bat.png" });
+  }
+  if (!ratShot && st.jump && st.ratDx !== null && st.ratDx < 215) {
+    ratShot = true;
+    await page.waitForTimeout(170); // mid-jump, rat passing under
+    await slowShot(prefix + "-jump-rat.png");
+  }
+  });
+  if (r.phase === "playing" && r.x >= 1960) atGrate = r;
+  else { await page.waitForTimeout(900); await page.click("#card-btn"); await page.waitForTimeout(250); }
+}
+if (!atGrate) throw new Error("level3 grate drive failed 3 attempts");
+console.log("level3 grate:", JSON.stringify(atGrate),
+            "crouchShot", crouchShot, "ratShot", ratShot);
+
+// 11) Rat hit -> Retry resumes at the grate inside the sewer.
+await page.evaluate(() => {
+  const g = window.__xiaobai.scene.game_;
+  g.player.x = 1500; g.player.vx = 0; g.player.yOff = 0; g.player.grounded = true;
+});
+const l3hit = await waitPhase("hit");
+console.log("level3 hit:", JSON.stringify(l3hit));
+await page.waitForTimeout(850);
+await page.screenshot({ path: prefix + "-l3hit.png" });
+await page.waitForTimeout(500);
+await page.click("#card-btn");
+await page.waitForTimeout(250);
+const l3resumed = await snap();
+console.log("level3 retry:", JSON.stringify(l3resumed));
+
+// 12) Crouch/jump bot to the outflow pipe -> fall into the sea -> Again.
+let l3win = null;
+for (let attempt = 0; attempt < 4 && !l3win; attempt++) {
+  const r = await driveSewerUntil((s) => s.phase === "win", 90000);
+  console.log("level3 win attempt", attempt + 1, JSON.stringify(r));
+  if (r.phase === "win") l3win = r;
+  else { await page.waitForTimeout(900); await page.click("#card-btn"); await page.waitForTimeout(250); }
+}
+if (!l3win) throw new Error("level3 win drive failed 4 attempts");
+await page.waitForTimeout(1250);
+await page.screenshot({ path: prefix + "-sea-fall.png" });
+const seaCard = await waitUi("level4card");
+console.log("level4 card:", JSON.stringify(seaCard));
+await page.waitForTimeout(350);
+await page.screenshot({ path: prefix + "-level4.png" });
+
+// 13) Level 4: swim, leap a monster fish, to the buoy checkpoint.
+await page.click("#card-btn");
+let swimShot = false, leapShot = false, poopSeaShot = false;
+let atBuoy = null;
+for (let attempt = 0; attempt < 3 && !atBuoy; attempt++) {
+  const r = await driveSeaUntil((s) => s.x >= 1135, 60000, async (st) => {
+  if (!swimShot && st.snap.x > 430 && st.snap.grounded) {
+    swimShot = true;
+    await page.screenshot({ path: prefix + "-swim.png" });
+  }
+  if (!leapShot && st.jump && st.fishDx < 235) {
+    leapShot = true;
+    await page.waitForTimeout(190); // mid-leap, fish chomping below
+    await slowShot(prefix + "-leap-fish.png");
+  }
+  if (!poopSeaShot && st.shipX !== null && st.snap.x > 300) {
+    poopSeaShot = true;
+    await page.screenshot({ path: prefix + "-airship-sea.png" });
+  }
+  });
+  if (r.phase === "playing" && r.x >= 1135) atBuoy = r;
+  else { await page.waitForTimeout(900); await page.click("#card-btn"); await page.waitForTimeout(250); }
+}
+if (!atBuoy) throw new Error("level4 buoy drive failed 3 attempts");
+console.log("level4 buoy:", JSON.stringify(atBuoy),
+            "swimShot", swimShot, "leapShot", leapShot, "poopSeaShot", poopSeaShot);
+
+// 14) Fish hit -> Retry resumes at the buoy in the sea.
+await page.evaluate(() => {
+  const g = window.__xiaobai.scene.game_;
+  g.player.x = 1500; g.player.vx = 0; g.player.yOff = 0; g.player.grounded = true;
+});
+const l4hit = await waitPhase("hit");
+console.log("level4 hit:", JSON.stringify(l4hit));
+await page.waitForTimeout(850);
+await page.screenshot({ path: prefix + "-l4hit.png" });
+await page.waitForTimeout(500);
+await page.click("#card-btn");
+await page.waitForTimeout(250);
+const l4resumed = await snap();
+console.log("level4 retry:", JSON.stringify(l4resumed));
+
+// 15) Swim/leap bot to shore -> boyfriend pulls her into the building ->
+// "To be continued…" -> Again back to Level 1.
+let l4win = null;
+for (let attempt = 0; attempt < 4 && !l4win; attempt++) {
+  const r = await driveSeaUntil((s) => s.phase === "win", 120000);
+  console.log("level4 win attempt", attempt + 1, JSON.stringify(r));
+  if (r.phase === "win") l4win = r;
+  else { await page.waitForTimeout(900); await page.click("#card-btn"); await page.waitForTimeout(250); }
+}
+if (!l4win) throw new Error("level4 win drive failed 4 attempts");
+await page.waitForFunction(
+  () => ["grab", "pull"].includes(window.__xiaobai.snapshot().cut),
+  null, { timeout: 20000 });
+await page.waitForTimeout(650);
+await page.screenshot({ path: prefix + "-boyfriend.png" });
+const endCard = await waitUi("win4");
+console.log("end card:", JSON.stringify(endCard));
+await page.waitForTimeout(400);
+await page.screenshot({ path: prefix + "-continued.png" });
 await page.click("#card-btn");
 await page.waitForTimeout(400);
 const again = await snap();
 console.log("again:", JSON.stringify(again));
 
-// 10) Touch hold + Jump buttons; phone viewport fits without overflow.
+// 16) Touch hold + Jump/Crouch buttons; phone viewport fits without overflow.
 await page.setViewportSize({ width: 390, height: 844 });
 await page.waitForTimeout(500);
 const before = await snap();
@@ -324,6 +546,17 @@ await page.evaluate(() => {
   b.dispatchEvent(new PointerEvent("pointerup", { pointerId: 7, bubbles: true }));
 });
 const after = await snap();
+await page.evaluate(() => {
+  const b = document.getElementById("btn-crouch");
+  b.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 9, bubbles: true }));
+});
+await page.waitForTimeout(450);
+const crouched = await snap();
+await page.evaluate(() => {
+  const b = document.getElementById("btn-crouch");
+  b.dispatchEvent(new PointerEvent("pointerup", { pointerId: 9, bubbles: true }));
+});
+console.log("touch crouchK:", crouched.crouchK);
 console.log("touch hold moved:", before.x, "->", after.x, after.phase, "maxYOff", Math.round(maxYOff));
 await page.screenshot({ path: prefix + "-phone.png" });
 const overflow = await page.evaluate(() => ({
@@ -342,8 +575,18 @@ const ok = hit.phase === "hit" && poopHit.hitKind === "poop" &&
   atFold.phase === "playing" && atFold.x >= 1060 &&
   ["meatball", "corn", "chili"].includes(l2hit.hitKind) &&
   l2resumed.level === "level2" && l2resumed.x === 1065 &&
-  l2win.phase === "win" && again.level === "level1" && again.phase === "playing" &&
-  after.x > before.x + 40 && maxYOff > 40 && errors.length === 0 &&
+  l2win.phase === "win" && l3card.level === "level3" &&
+  l3card.ui === "level3card" && atGrate.phase === "playing" &&
+  atGrate.x >= 1960 && crouchShot && ratShot &&
+  l3hit.hitKind === "rat" && l3resumed.level === "level3" &&
+  l3resumed.x === 1965 && l3win.phase === "win" &&
+  seaCard.level === "level4" && seaCard.ui === "level4card" &&
+  atBuoy.phase === "playing" && atBuoy.x >= 1135 && swimShot && leapShot &&
+  l4hit.hitKind === "fish" && l4resumed.level === "level4" &&
+  l4resumed.x === 1135 && l4win.phase === "win" && endCard.ui === "win4" &&
+  again.level === "level1" && again.phase === "playing" &&
+  after.x > before.x + 40 && maxYOff > 40 && crouched.crouchK > 0.6 &&
+  errors.length === 0 &&
   overflow.sw <= overflow.iw + 1 && overflow.sh <= overflow.ih + 1;
 console.log(ok ? "BROWSER TEST OK" : "BROWSER TEST FAILED");
 process.exit(ok ? 0 : 1);

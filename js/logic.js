@@ -9,8 +9,8 @@
 // the last one reached, at a hazard-clock offset with a fair window
 // opening; start() is a full restart of the current level; loadLevel()
 // swaps the level data (the swallow cutscene hands over to Level 2).
-import { LEVEL1, LEVEL2 } from "./levels.js";
-export { LEVEL2 };
+import { LEVEL1, LEVEL2, LEVEL3, LEVEL4 } from "./levels.js";
+export { LEVEL2, LEVEL3, LEVEL4 };
 
 export const WORLD = LEVEL1.world;
 export const START_X = LEVEL1.startX;
@@ -85,10 +85,12 @@ export class Game {
     this.player = {
       x: spawnX, vx: 0, dir: 1, runPhase: 0, moving: false,
       yOff: 0, vy: 0, grounded: true, crouchT: 0, jumpBuffer: 0,
-      prevJump: false, landT: 0,
+      prevJump: false, landT: 0, crouching: false, crouchK: 0,
     };
     this.bottles = []; // all falling hazards (bottles + poop)
-    this.rollers = []; // rolling food (Level 2)
+    this.rollers = []; // rolling food (Level 2) + rats (Level 3)
+    this.bats = []; // swooping bats (Level 3)
+    this.fish = []; // monster fish (Level 4)
     this.events = [];
     this.bottleSeq = 0;
     this.rng = mulberry32(this.seed + this.attempt * 7919);
@@ -111,10 +113,21 @@ export class Game {
       }
     }
     // Roller gates: first spawn at offset, then every period.
-    this.gates = (this.level.hazard.rollers || []).map((g) => {
+    this.gates = [...(this.level.hazard.rollers || []),
+                  ...(this.level.hazard.rats || [])].map((g) => {
       let nextAt = g.offset;
       while (nextAt <= timeOffset) nextAt += g.period;
       return { ...g, nextAt, kindIdx: 0 };
+    });
+    this.batGates = (this.level.hazard.bats || []).map((g) => {
+      let nextAt = g.offset;
+      while (nextAt <= timeOffset) nextAt += g.period;
+      return { ...g, nextAt };
+    });
+    this.fishGates = (this.level.hazard.fish || []).map((g) => {
+      let nextAt = g.offset;
+      while (nextAt <= timeOffset) nextAt += g.period;
+      return { ...g, nextAt };
     });
     this.airship = airshipAt(timeOffset, this.level.hazard.airship);
     this.prevShipX = this.airship.x;
@@ -164,6 +177,8 @@ export class Game {
         this.stepAirship(false);
         this.stepHazards(dt, false);
         this.stepRollers(dt, false);
+        this.stepBats(dt, false);
+        this.stepFish(dt, false);
       }
       return;
     }
@@ -175,6 +190,8 @@ export class Game {
     this.stepAirship(true);
     this.stepHazards(dt, true);
     this.stepRollers(dt, true);
+    this.stepBats(dt, true);
+    this.stepFish(dt, true);
     this.stepAcid();
     if (this.phase === "playing" && this.player.x >= this.level.goalX) {
       this.phase = "win";
@@ -200,10 +217,20 @@ export class Game {
 
   stepPlayer(input, dt) {
     const p = this.player;
+    // Crouch (Level 3): hold to duck under bats. Only on the ground;
+    // crouchK eases 0..1 so the head drops smoothly (collision uses it).
+    // She can shuffle-crouch at reduced speed; jumping cancels crouch.
+    const wantCrouch = !!input.crouch && p.grounded && p.crouchT <= 0;
+    p.crouching = wantCrouch;
+    p.crouchK = Math.max(0, Math.min(1,
+      p.crouchK + (wantCrouch ? dt * 5.2 : -dt * 6.5)));
+    if (!p.grounded) p.crouchK = Math.max(0, p.crouchK - dt * 8);
+    const speedCap = this.level.player.maxSpeed *
+      (p.crouchK > 0.25 ? (this.level.player.crouchSpeedK ?? 0.42) : 1);
     const want = (input.right ? 1 : 0) - (input.left ? 1 : 0);
     if (want !== 0) {
       p.vx += want * this.level.player.accel * dt;
-      p.vx = Math.max(-this.level.player.maxSpeed, Math.min(this.level.player.maxSpeed, p.vx));
+      p.vx = Math.max(-speedCap, Math.min(speedCap, p.vx));
       p.dir = want;
     } else if (p.vx !== 0) {
       const s = Math.sign(p.vx);
@@ -232,6 +259,7 @@ export class Game {
     else p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
     p.prevJump = !!input.jump;
     if (p.grounded && p.jumpBuffer > 0 && p.crouchT <= 0) {
+      p.crouching = false;
       p.crouchT = P.crouchTime ?? 0.06;
       p.jumpBuffer = 0;
     }
@@ -271,7 +299,7 @@ export class Game {
           if (Math.abs(p.x - gate.gateX) < 175) { gate.nextAt = this.time + 0.4; break; }
           const kind = gate.kinds[gate.kindIdx % gate.kinds.length];
           gate.kindIdx += 1;
-          const r = kind === "meatball" ? 47 : kind === "corn" ? 41 : 35;
+          const r = kind === "meatball" ? 47 : kind === "corn" ? 41 : kind === "rat" ? 33 : 35;
           const roller = {
             id: ++this.bottleSeq, kind, r,
             x: gate.gateX, y: groundY - r, vx: -gate.speed,
@@ -308,6 +336,121 @@ export class Game {
       }
     }
     this.rollers = this.rollers.filter((r) => !r.dead);
+  }
+
+  // Effective head height: crouching lowers her under the bat swoop.
+  playerHeight() {
+    const P = this.level.player;
+    const crouchH = P.crouchHeight ?? P.height;
+    return P.height + (crouchH - P.height) * this.player.crouchK;
+  }
+
+  // Bats (Level 3): swoop left at head height on a sine. Standing or
+  // jumping into one fails; a full crouch (head below the lowest swoop)
+  // passes safely under. Spawn/despawn geometry mirrors roller gates:
+  // delayed if she is at the gate, skipped once she is past it, despawn
+  // before the left safe zone so checkpoints are truly safe.
+  stepBats(dt, canHit) {
+    const p = this.player;
+    const groundY = this.level.world.groundY;
+    if (canHit) {
+      for (const gate of this.batGates) {
+        while (this.time >= gate.nextAt) {
+          if (p.x > gate.gateX + 70) { gate.nextAt += gate.period; continue; }
+          if (Math.abs(p.x - gate.gateX) < 175) { gate.nextAt = this.time + 0.4; break; }
+          const bat = {
+            id: ++this.bottleSeq, kind: "bat",
+            x: gate.gateX, baseY: groundY - gate.baseY,
+            y: groundY - gate.baseY, vx: -gate.speed,
+            amp: gate.amp, freq: gate.freq, t: 0,
+            minX: gate.minX, nearMissed: false, warned: false,
+          };
+          this.bats.push(bat);
+          this.events.push({ type: "spawnBat", bat });
+          gate.nextAt += gate.period;
+        }
+      }
+    }
+    for (const b of this.bats) {
+      b.t += dt;
+      b.x += b.vx * dt;
+      b.y = b.baseY + Math.sin(b.t * b.freq) * b.amp;
+      if (canHit && this.phase === "playing") {
+        const dx = Math.abs(b.x - p.x);
+        const headTop = groundY - this.playerHeight() - p.yOff;
+        const feetY = groundY - p.yOff;
+        // Bat body half-height ~34; hit if her head/body band overlaps.
+        if (dx < 52 && headTop < b.y + 34 && feetY > b.y - 30) {
+          p.yOff = 0; p.vy = 0; p.grounded = true;
+          this.phase = "hit";
+          this.phaseTime = 0;
+          this.hitKind = "bat";
+          this.events.push({ type: "hit", bottle: b, bat: b, x: p.x, kind: "bat" });
+          continue;
+        }
+        if (!b.nearMissed && b.x < p.x - 14 && p.crouchK > 0.65) {
+          b.nearMissed = true;
+          this.nearMisses += 1;
+          this.events.push({ type: "nearmiss", bottle: b, bat: b });
+        }
+      }
+      if (b.x <= b.minX) {
+        b.dead = true;
+        this.events.push({ type: "batGone", bat: b, x: b.x });
+      }
+    }
+    this.bats = this.bats.filter((b) => !b.dead);
+  }
+
+  // Monster fish (Level 4): swim left at the surface, fin + shadow
+  // telegraph, chomp band at the waterline. In the water or low in the
+  // leap (yOff < 78) fails; a full dolphin leap clears the jaws.
+  // Spawn/despawn mirrors the other gates (buoys stay safe).
+  stepFish(dt, canHit) {
+    const p = this.player;
+    const groundY = this.level.world.groundY;
+    if (canHit) {
+      for (const gate of this.fishGates) {
+        while (this.time >= gate.nextAt) {
+          if (p.x > gate.gateX + 70) { gate.nextAt += gate.period; continue; }
+          if (Math.abs(p.x - gate.gateX) < 190) { gate.nextAt = this.time + 0.4; break; }
+          const fish = {
+            id: ++this.bottleSeq, kind: "fish",
+            x: gate.gateX, y: groundY + 30, vx: -gate.speed,
+            t: 0, minX: gate.minX, nearMissed: false, warned: false,
+          };
+          this.fish.push(fish);
+          this.events.push({ type: "spawnFish", fish });
+          gate.nextAt += gate.period;
+        }
+      }
+    }
+    for (const f of this.fish) {
+      f.t += dt;
+      f.x += f.vx * dt;
+      f.y = groundY + 30 + Math.sin(f.t * 3.1) * 7;
+      if (canHit && this.phase === "playing") {
+        const dx = Math.abs(f.x - p.x);
+        if (dx < 62 && p.yOff < 78) {
+          p.yOff = 0; p.vy = 0; p.grounded = true;
+          this.phase = "hit";
+          this.phaseTime = 0;
+          this.hitKind = "fish";
+          this.events.push({ type: "hit", bottle: f, fish: f, x: p.x, kind: "fish" });
+          continue;
+        }
+        if (!f.nearMissed && f.x < p.x - 20 && p.yOff >= 78) {
+          f.nearMissed = true;
+          this.nearMisses += 1;
+          this.events.push({ type: "nearmiss", bottle: f, fish: f });
+        }
+      }
+      if (f.x <= f.minX) {
+        f.dead = true;
+        this.events.push({ type: "fishGone", fish: f, x: f.x });
+      }
+    }
+    this.fish = this.fish.filter((f) => !f.dead);
   }
 
   // Acid puddles: feet in the goo while low = dizzy fail.
@@ -384,7 +527,7 @@ export class Game {
   }
 
   stepHazards(dt, canHit) {
-    const headTop = this.level.world.groundY - this.level.player.height
+    const headTop = this.level.world.groundY - this.playerHeight()
       - this.player.yOff;
     const p = this.player;
     for (const b of this.bottles) {
@@ -440,6 +583,10 @@ export class Game {
       vx: Math.round(this.player.vx),
       bottles: this.bottles.length,
       rollers: this.rollers.length,
+      bats: this.bats.length,
+      fish: this.fish.length,
+      crouching: this.player.crouching,
+      crouchK: Math.round(this.player.crouchK * 100) / 100,
       yOff: Math.round(this.player.yOff),
       grounded: this.player.grounded,
       nearMisses: this.nearMisses,

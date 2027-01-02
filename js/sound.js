@@ -173,6 +173,53 @@ export class SoundBank {
     this.noise(0.55, 4200, 0.2, "highpass");
     this.tone(900, 320, 0.4, "triangle", 0.12, 0.04);
   }
+  // Bat: high double chirp as it swoops in.
+  batSqueak() {
+    this.tone(2900, 3600, 0.07, "sine", 0.07);
+    this.tone(3200, 3900, 0.07, "sine", 0.06, 0.09);
+    this.noise(0.12, 1800, 0.05, "bandpass", 0.02);
+  }
+  // Rat: quick squeak + scurry patter.
+  ratSqueak() {
+    this.tone(2100, 2700, 0.06, "triangle", 0.06);
+    this.tone(2300, 1900, 0.07, "triangle", 0.05, 0.08);
+  }
+  // Big comic plop (she + the monster's poop land in the sewer).
+  plop() {
+    this.tone(420, 70, 0.3, "sine", 0.5);
+    this.noise(0.24, 500, 0.34, "lowpass", 0.02);
+    this.tone(240, 90, 0.34, "triangle", 0.24, 0.1);
+  }
+  eww() {
+    this.tone(660, 440, 0.16, "triangle", 0.16);
+    this.tone(520, 300, 0.24, "triangle", 0.16, 0.15);
+  }
+  scream() {
+    this.tone(880, 1560, 0.42, "triangle", 0.2);
+    this.tone(1174, 1760, 0.36, "sine", 0.12, 0.06);
+  }
+  splash(big = true) {
+    this.noise(big ? 0.55 : 0.3, 1400, big ? 0.4 : 0.2, "bandpass");
+    this.noise(0.4, 700, 0.24, "lowpass", 0.05);
+    this.tone(520, 180, 0.34, "sine", 0.18, 0.03);
+  }
+  gull() {
+    this.tone(1500, 1100, 0.16, "triangle", 0.1);
+    this.tone(1600, 1150, 0.2, "triangle", 0.09, 0.2);
+  }
+  fishChomp() {
+    this.noise(0.12, 900, 0.3, "bandpass");
+    this.tone(220, 70, 0.16, "square", 0.14, 0.02);
+    this.noise(0.2, 600, 0.2, "lowpass", 0.05);
+  }
+  grumble() {
+    this.tone(98, 82, 0.34, "sawtooth", 0.16);
+    this.tone(87, 73, 0.4, "sawtooth", 0.15, 0.3);
+  }
+  doorWhoosh() {
+    this.noise(0.5, 500, 0.16, "bandpass");
+    this.tone(180, 90, 0.3, "sine", 0.16, 0.34);
+  }
   squish() {
     this.tone(300, 130, 0.16, "sine", 0.24);
     this.noise(0.14, 600, 0.18, "lowpass");
